@@ -1,0 +1,7 @@
+# 本地/构建产物
+node_modules/
+*.tgz
+*.log
+.DS_Store
+Thumbs.db
+examples/demo-workspace/var/simdesk/

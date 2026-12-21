@@ -1,0 +1,59 @@
+# Changelog
+
+本文件记录 dsh-simdesk 的版本变更。版本号遵循语义化版本（SemVer）。
+
+## 0.3.0 — 2026-12-20
+
+发布化版本：去本机硬编码、拆个人数据、可公开发布。
+
+### 变更
+
+- **去本机硬编码**：不再写死工作区根、Python 解释器路径与理论库路径。工作区根必须由插件 `config.root` 或环境变量 `SIMDESK_ROOT` 给出（未配置时页面顶部红条「工作区根目录 未配置」，接口返回可读错误）；`python` / `fluentPython` 只从 `config` / `SIMDESK_PY` / `SIMDESK_FLUENT_PY` / PATH 取；`theoryRoot` 可由 `config.theoryRoot` 或 `SIMDESK_THEORY_ROOT` 指定。
+- **个人研究数据拆分**：`briefs.js` / `suggest.js` 里的内置路线与静态 brief 拆到 `local-data.js`；发布构建用 `release/local-data.stub.js`（空表：`CURATED / BRIEFS / DECISION_BRIEFS / ALIASES = {}`）替换。
+- **理论库快照**：`knowledge/` 只随包带自写讲义 `20_精炼讲义/`、`30_速查卡/`（约 0.4 MB）；教材 PDF / 文本抽取等不进发布包。
+- **发布元数据**：`license: MIT`、`engines`（`node >= 22`、`dsh >= 0.2.0`）、`keywords`、`dsh` bundle 声明；仓库内 `private: true` 防误发，发布构建产物 `private: false`。
+- **安全小修**：
+  - `GET /api/simdesk/suggest` 只读缓存，**不触发 AI**（AI 生成只走 `POST /suggest`）；
+  - `GET /brief`、`GET /decision-brief` 校验 `case` 名；
+  - `GET /jobs/:id/export.csv` 的 job id 解码与其它路由一致（`decodeURIComponent`）；
+  - POST 字段长度上限：`/runs`（title ≤ 300、summary ≤ 2000、evidence ≤ 1000、case ≤ 100）、`/decisions`（note ≤ 1000、ref ≤ 400、choice ≤ 300、case ≤ 100）、`/search`（query ≤ 500）、`/llm/config`（baseUrl ≤ 500、model ≤ 200、apiKey ≤ 500）、`/suggest`（model ≤ 200）、`/brief/generate`（title ≤ 300、kind 白名单）。
+- **发布构建与测试**：新增 `tools/build_simdesk_release.mjs`（生成 `dist/dsh-simdesk`，`--pack` 产出 tgz，`--git` 初始化仓库并打 tag `v0.3.0`）与 `selftest/release-test.mjs`（发布包大小 / 文件清单 / 无个人痕迹 / 解包加载 / 未配置 root）。
+- **浅色 / 深色主题**：顶栏「浅色 / 深色」按钮切换（默认跟随 `prefers-color-scheme`，localStorage 记 `simdesk-theme`）；`app.css` 颜色全部收进 CSS 变量，`:root[data-theme="light"]` 覆盖浅色调色板；新增 `docs/screenshot-light.png`。
+- **自带 demo 工作区与截图**：`examples/demo-workspace/`（假数据：2 个演示算例 + 假的门禁/预检/求解器活动/决策/已排除 + 假 `tools/sim_board.py` 等），`node standalone.mjs 8765 --root examples/demo-workspace` 立刻能看；`docs/screenshot.png`、`docs/screenshot-decisions.png` 为 demo 界面截图（嵌在 README）。
+- **0.2.0 之后项**（已并入下方 0.2.0 条目）：launch 台账 exit 翻转（子进程 exit 追加同 `runKey` 终态 `done` / `failed`）、`comsol_mcp` 导出文件名去重补丁（`tools/patch_comsol_mcp.py`）及其回归测试。
+
+## 0.2.0 — 2026-12-19
+
+求解器耦合与部署化：从「看板」扩到「看板 + 受控执行 + 决策」。
+
+### 新增
+
+- **求解器活动（只读）**：`GET /api/simdesk/solver`（`sim_board.py --solver-only --json`，10 s TTL，页面 15 s 轮询）；Fluent 最新 `monitor_history*.csv` / `*.trn` / `run*.log` / `*.dat.h5` 解析，COMSOL / OpenFOAM 探测；`active` ≤ 300 s、`stale` ≤ 1800 s；进程表枚举不全时 `processAlive=null`。
+- **自动登记**：`tools/simdesk_sync_runs.py`（`runKey` 幂等去重、状态变化才追加、append-only 写 `runs.jsonl`）；`/overview` 成功后自动触发（60 s 去抖），`POST /sync` 强制一次。
+- **受控启动**：`launchers.json` 白名单 + `x-dsh-simdesk` 头；`requiresNoFluent` 且 Fluent 在跑 → 409；solver 探测失败 → 503 fail-closed；同一 launcher 5 分钟限频 → 429；启动前写 `planned` 台账，子进程 exit 时追加同 `runKey` 终态记录（exit 0 → `done`，否则 `failed`）。
+- **作业队列**：`tools/simdesk_jobs.py` + `tools/simdesk_job_runner.py`；同 solver 串行、资源闸门（空闲 RAM / 磁盘 ≥ 2 GB）、状态机 `queued → blocked/running → done/failed/cancelled`、取消 running 只写 `control.json`（不 kill）；`/jobs`、`/jobs/:id`、`/jobs/tick`、`/jobs/:id/cancel`。
+- **求解器后端**：`simdesk/backends/{base,fluent,comsol,openfoam}.py`，统一 `detect / submit / progress / artifacts / gate / cancel`。
+- **监控回读与基线对账**：`simdesk/parse_fluent.py`（`read_report` / `merge_monitors` / `parse_trn` / `compare_baseline`）；`/jobs/:id/monitors`（降采样 ≤ 240 点）、`/jobs/:id/export.csv`（全量）。
+- **COMSOL MCP 桥**：`simdesk/mcp_bridge.py`（newline JSON-RPC 2.0 客户端）；17 工具白名单，拒绝 `comsol_run_python`；`seq` 顺序调用 + `sleep` / `wait` 轮询；`/mcp/tools`、`/mcp/status`、`/mcp/call`；`tools/patch_comsol_mcp.py` 给上游 `comsol_mcp` 加导出文件名去重（同名加 `-1/-2…`）。
+- **实时参数**：`GET /api/simdesk/fluent/state?case=X`（`tools/fluent_state.py`，需 `fluentPython` / pyfluent，60 s 缓存）。
+- **决策台**：`POST /decisions` 写 `var/projects.json` 的 `decided`（改前备份 `projects.json.bak-<时间>`）并追加 `var/simdesk/decisions.jsonl`；路线采纳 / 否决台账；`GET /decisions`。
+- **决策详情 brief 弹层 + AI 生成**：静态 brief（`briefs.js`）+ `POST /brief/generate`（DSH 默认模型或外部 LLM 读证据包生成，缓存 `var/simdesk/briefs-ai.json`）。
+- **外部 LLM 设置**：OpenAI 兼容 `/chat/completions`；`SIMDESK_LLM_BASE_URL / SIMDESK_LLM_API_KEY / SIMDESK_LLM_MODEL` 或 `var/simdesk/llm.json`；`GET /llm/status`、`POST /llm/config`；DSH 默认模型优先，不可用回退外部 API。
+- **环境自检**：`GET /api/simdesk/env`（root / python / fluentPython / Node / 算例登记 / 理论库快照 / 外部 LLM），缺项在页面顶部红条提示。
+- **理论库快照**：`knowledge/` 随插件打包（`20_精炼讲义`、`30_速查卡`），`theoryIndex()` 优先外部理论库，缺失时用自带快照。
+- **对抗性审查修复**：spawn 挂 `error` 监听、fail-closed、`starting` 超时自动 failed、`runKey/evidence` 用 case 相对路径、`SIMDESK_HOME` 测试隔离、作业监控只认自己的 runDir、`export.csv` 全量行等。
+
+## 0.1.0 — 2026-12-18
+
+首个可用版。
+
+### 新增
+
+- **看板**：侧栏「仿真总台」入口（`sidebar.panellist`）+ 主区 iframe 页面（`/api/simdesk/app`）；KPI、复现线卡片、详情、决策链检索、待决策事项、已排除、运行记录标签页。
+- **门禁 / 预检**：`POST /gate` 跑 `sim_gate.py` + `sim_preflight.py`；`GET /gates` 读 `gates.md`。
+- **决策链检索**：`POST /search` 调 `tools/chain_search.py`。
+- **运行记录**：`var/simdesk/runs.jsonl`（`GET/POST /runs`）。
+- **AI 路线**：DSH 默认模型生成候选路线并缓存；右侧「AI 提示 · 后续工作路线」。
+- **系统提示**：注入一段 SIM-DESK 用法说明。
+- **4 个会话工具**：`simdesk_overview`、`simdesk_gate`、`simdesk_chain_search`、`simdesk_run_note`。
+- **独立运行**：`standalone.mjs`（只监听 127.0.0.1，默认端口 8765）。

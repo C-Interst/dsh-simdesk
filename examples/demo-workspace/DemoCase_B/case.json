@@ -1,0 +1,10 @@
+{
+  "case": "DemoCase_B",
+  "note": "demo fixture（假数据）",
+  "geometry": "演示：3D 圆管",
+  "mesh": "120k 单元（演示）",
+  "solver": "COMSOL 6.4（演示）",
+  "baseline": {
+    "Tmax_K": 350
+  }
+}

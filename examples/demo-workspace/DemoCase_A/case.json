@@ -1,0 +1,10 @@
+{
+  "case": "DemoCase_A",
+  "note": "demo fixture（假数据）",
+  "geometry": "演示：2D 矩形腔 20×10 mm",
+  "mesh": "8,959 单元（演示）",
+  "solver": "Fluent 2024 R2（演示）",
+  "baseline": {
+    "Tmax_K": 812.4
+  }
+}

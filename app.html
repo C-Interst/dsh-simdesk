@@ -1,0 +1,1070 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>仿真总台 · SIM-DESK</title>
+<link rel="stylesheet" href="/api/simdesk/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M4 6.5v4M7 4.5v7M10 8v2.5M13 7v4"/></svg>
+    仿真总台<small>SIM-DESK · v0.3</small>
+  </div>
+  <div class="stamp" id="stamp">加载中…</div>
+  <div class="spacer"></div>
+  <div class="top-actions">
+    <label class="toggle" title="每 60 秒重新采集一次（将重新运行门禁）"><input type="checkbox" id="auto"> 自动刷新</label>
+    <button class="btn" id="theme-btn" title="切换到浅色模式">浅色</button>
+    <button class="btn" id="llm-btn" title="配置 AI 的 API（OpenAI 兼容）">AI 设置</button>
+    <button class="btn" id="refresh">刷新</button>
+  </div>
+</header>
+<div class="banner" id="banner" hidden><div class="in" id="banner-text"></div></div>
+<section class="kpis" id="kpis" aria-label="总览指标"></section>
+<main class="layout">
+  <section class="list" id="list" aria-label="复现线"></section>
+  <section class="detail" id="detail" aria-label="复现线详情">
+    <div class="loading">从左侧选择一条复现线，此处显示其状态、门禁与预检结果。</div>
+  </section>
+  <aside class="aside" id="aside" aria-label="AI 提示：后续工作路线">
+    <div class="aside-head"><h3>AI 提示 · 后续工作路线</h3><span class="spacer"></span><button class="btn" id="s-ai" title="用 DSH 默认模型再生成 2–3 条路线">AI 生成</button></div>
+    <p class="aside-note" id="s-note">选择一条复现线，此处列出候选路线及其理论基础（来源：工作区 docs 与理论库讲义）。</p>
+    <div id="s-list"><div class="loading">—</div></div>
+  </aside>
+</main>
+<section class="tabs-wrap">
+  <div class="tabs" role="tablist">
+    <button class="tab on" data-tab="search" role="tab">决策链检索</button>
+    <button class="tab" data-tab="decisions" role="tab">待决策事项<span class="n" id="n-dec">0</span></button>
+    <button class="tab" data-tab="dead" role="tab">已排除<span class="n" id="n-dead">0</span></button>
+    <button class="tab" data-tab="runs" role="tab">运行记录<span class="n" id="n-runs">0</span></button>
+    <button class="tab" data-tab="jobs" role="tab">作业<span class="n" id="n-jobs">0</span></button>
+  </div>
+  <div class="tab-body">
+    <div id="tab-search">
+      <form class="searchbar" id="search-form"><input id="q" placeholder="当时为什么这么判断？例：为什么把腔体加宽到 ID60" autocomplete="off"><button class="btn primary" type="submit">检索</button></form>
+      <div class="hint">在工作区的思维链条学习本、算例决策链、规程/复盘上做语义检索（本地嵌入 + 重排，约 2–4 秒）。</div>
+      <div class="hits" id="hits"></div>
+    </div>
+    <div id="tab-decisions" hidden></div>
+    <div id="tab-dead" hidden></div>
+    <div id="tab-jobs" hidden>
+      <div class="jobbar">
+        <label>白名单作业<select id="j-launcher"></select></label>
+        <label>参数（JSON，可空）<input id="j-params" placeholder='{"steps":60}' autocomplete="off"></label>
+        <button class="btn primary" type="button" id="j-submit">提交作业</button>
+        <button class="btn" type="button" id="j-tick" title="手动推进一次队列">推进队列</button>
+      </div>
+      <div class="hint">同 solver 串行；资源闸门（同 solver 进程=0、空闲 RAM、磁盘 ≥ 2 GB）；不满足 → blocked 并写原因。提交与推进都记 audit。</div>
+      <div id="j-list" class="jobslist"></div>
+      <div id="j-detail" class="jobdetail" hidden></div>
+    </div>
+    <div id="tab-runs" hidden>
+      <form class="runform" id="run-form">
+        <label>算例<select id="r-case"></select></label>
+        <label>工作内容<input id="r-title" placeholder="简要说明"></label>
+        <label>状态<select id="r-status"><option value="done">done（做完）</option><option value="running">running（在跑）</option><option value="failed">failed（失败）</option><option value="planned">planned（计划）</option></select></label>
+        <label>结论摘要<input id="r-summary" placeholder="实测值 / 判定"></label>
+        <label>证据路径<input id="r-evidence" placeholder="notes/… 或 work/…"></label>
+        <div class="act"><button class="btn primary" type="submit">添加记录</button></div>
+      </form>
+      <div class="runbar"><button class="btn" type="button" id="r-sync" title="把求解器活动变化同步进运行记录（幂等）">同步求解器记录</button></div>
+      <ul class="runslist" id="runs"></ul>
+    </div>
+  </div>
+</section>
+<div class="modal" id="brief-modal" hidden><div class="modal-bg" data-close="1"></div><div class="modal-box" role="dialog" aria-modal="true">
+  <div class="modal-head"><b id="brief-title">决策详情</b><span class="spacer"></span><button class="btn" type="button" id="brief-ai" hidden title="用 DSH 默认模型根据本地证据生成这份分析（约 10–30 秒）">用 AI 生成分析</button><button class="btn" type="button" id="brief-close">关闭</button></div>
+  <div class="modal-body" id="brief-body"></div>
+</div></div>
+<div class="modal" id="llm-modal" hidden><div class="modal-bg" data-close-llm="1"></div><div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="llm-title" style="width:min(560px,100%)">
+  <div class="modal-head"><b id="llm-title">AI 设置 · LLM API</b><span class="spacer"></span><button class="btn" type="button" id="llm-close">关闭</button></div>
+  <div class="modal-body">
+    <div class="sline sm" id="llm-status-line">读取中…</div>
+    <div class="sline sm">优先级：DSH 默认模型 &gt; 外部 API（OpenAI 兼容 <code>/chat/completions</code>）。外部 API 配好也可在无 DSH 的 standalone 模式使用。</div>
+    <div class="llm-form">
+      <label>baseUrl<input id="llm-base" placeholder="https://api.siliconflow.cn/v1"></label>
+      <label>model<input id="llm-model" placeholder="deepseek-ai/DeepSeek-V4.1-Flash"></label>
+      <label>apiKey<input id="llm-key" type="password" placeholder="留空 = 不修改"></label>
+      <div class="llm-acts"><button class="btn primary" type="button" id="llm-save">保存</button><button class="btn" type="button" id="llm-clear-key" title="删除 llm.json 里保存的 apiKey">清除已存 key</button></div>
+    </div>
+    <div class="sline sm">保存到 <code>var/simdesk/llm.json</code>（也可用环境变量 SIMDESK_LLM_BASE_URL / SIMDESK_LLM_API_KEY / SIMDESK_LLM_MODEL）。</div>
+  </div>
+</div></div>
+<div class="toasts" id="toasts"></div>
+
+<script>
+(function () {
+  'use strict';
+  var BT = String.fromCharCode(96);
+  var $ = function (s) { return document.querySelector(s); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
+  var DATA = null, CURRENT = null, GATE_RES = {}, TIMER = null;
+
+  function api(path, init) {
+    return fetch('/api/simdesk/' + path, init).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status)); return j; });
+    });
+  }
+  function post(path, body) {
+    return api(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-simdesk': '1' }, body: JSON.stringify(body) });
+  }
+  function toast(msg, kind) {
+    var box = $('#toasts'), el = document.createElement('div');
+    el.className = 'toast' + (kind ? ' ' + kind : '');
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(function () { el.remove(); }, 3200);
+  }
+  // 环境缺项与加载失败分两个来源：refresh 成功只清加载错误，不清环境红条
+  var LOAD_ERR = '', ENV_MSG = '';
+  function renderBanner() {
+    var b = $('#banner'); if (!b) return;
+    var msg = [ENV_MSG, LOAD_ERR].filter(Boolean).join(' ｜ ');
+    if (!msg) { b.hidden = true; return; }
+    $('#banner-text').textContent = msg; b.hidden = false;
+  }
+  function showError(msg) { LOAD_ERR = msg || ''; renderBanner(); }
+  function showEnv(msg) { ENV_MSG = msg || ''; renderBanner(); }
+
+  // ---------- markdown（只覆盖 gates.md 用到的：标题 / 表格 / 列表 / 引用 / 行内代码 / 粗体） ----------
+  function inlineMd(s) {
+    var codeRe = new RegExp(BT + '([^' + BT + ']+)' + BT, 'g');
+    return esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(codeRe, '<code>$1</code>');
+  }
+  function splitRow(line) {
+    var t = line.trim(); if (t.charAt(0) === '|') t = t.slice(1); if (t.charAt(t.length - 1) === '|') t = t.slice(0, -1);
+    return t.split('|').map(function (c) { return c.trim(); });
+  }
+  function isSep(line) { return /^\s*\|?\s*:?-{2,}/.test(line) && /^[\s|:-]+$/.test(line); }
+  function renderTable(block) {
+    var rows = block.filter(function (l) { return !isSep(l); });
+    if (!rows.length) return '';
+    var head = splitRow(rows[0]), body = rows.slice(1).map(splitRow);
+    var cols = head.length;
+    body.forEach(function (r) { while (r.length < cols) r.push(''); if (r.length > cols) r.length = cols; });
+    var html = '<div class="tablewrap"><table><thead><tr>' + head.map(function (c) { return '<th>' + inlineMd(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    body.forEach(function (r) { html += '<tr>' + r.map(function (c) { return '<td>' + inlineMd(c) + '</td>'; }).join('') + '</tr>'; });
+    return html + '</tbody></table></div>';
+  }
+  function mdToHtml(src) {
+    var lines = String(src || '').replace(/\r\n/g, '\n').split('\n'), out = [], i = 0;
+    while (i < lines.length) {
+      var l = lines[i];
+      if (/^\s*\|/.test(l)) { var block = []; while (i < lines.length && /^\s*\|/.test(lines[i])) block.push(lines[i++]); out.push(renderTable(block)); continue; }
+      if (/^#{1,6}\s/.test(l)) { out.push('<h4>' + inlineMd(l.replace(/^#+\s*/, '')) + '</h4>'); i++; continue; }
+      if (/^>\s?/.test(l)) { out.push('<blockquote>' + inlineMd(l.replace(/^>\s?/, '')) + '</blockquote>'); i++; continue; }
+      if (/^[-*]\s+/.test(l)) { var items = []; while (i < lines.length && /^[-*]\s+/.test(lines[i])) items.push('<li>' + inlineMd(lines[i++].replace(/^[-*]\s+/, '')) + '</li>'); out.push('<ul>' + items.join('') + '</ul>'); continue; }
+      if (/^\s*$/.test(l)) { i++; continue; }
+      out.push('<p>' + inlineMd(l) + '</p>'); i++;
+    }
+    return out.join('');
+  }
+
+  // ---------- 门禁输出解析 ----------
+  function parseGateText(text) {
+    var sections = [], cur = null;
+    String(text || '').split(/\r?\n/).forEach(function (line) {
+      var h = /^===\s*(.+?)\s*===$/.exec(line);
+      if (h) { cur = { title: h[1], checks: [], summary: '' }; sections.push(cur); return; }
+      if (!cur) { cur = { title: '', checks: [], summary: '' }; sections.push(cur); }
+      var c = /^\[(PASS|WARN|FAIL)\]\s*(.*)$/.exec(line);
+      if (c) { cur.checks.push({ level: c[1], text: c[2] }); return; }
+      if (/summary:/.test(line)) cur.summary = line.trim();
+    });
+    return sections;
+  }
+  function renderGateSection(sec) {
+    var chk = sec.checks, fail = 0, warn = 0;
+    chk.forEach(function (c) { if (c.level === 'FAIL') fail++; if (c.level === 'WARN') warn++; });
+    var chips = '<span class="chip ok">' + chk.length + ' 项</span>'
+      + (fail ? '<span class="chip bad">' + fail + ' FAIL</span>' : '<span class="chip ok">0 FAIL</span>')
+      + (warn ? '<span class="chip warn">' + warn + ' WARN</span>' : '');
+    var head = '<div class="head"><span class="ttl">' + esc(sec.title || '输出') + '</span>' + chips + '</div>';
+    var important = chk.filter(function (c) { return c.level !== 'PASS'; });
+    var passes = chk.filter(function (c) { return c.level === 'PASS'; });
+    var html = head;
+    if (!chk.length && !sec.summary) return '<div class="gate-res">' + head + '</div>';
+    if (important.length) {
+      html += '<ul class="checks">' + important.map(function (c) {
+        var cls = c.level === 'FAIL' ? 'bad' : 'warn';
+        return '<li class="' + cls + '"><span class="lv">' + c.level + '</span><span class="tx">' + esc(c.text) + '</span></li>';
+      }).join('') + '</ul>';
+    } else if (passes.length) {
+      html += '<div class="allpass">全部 ' + passes.length + ' 项通过</div>';
+    }
+    if (passes.length) {
+      html += '<details class="more"><summary>展开 ' + passes.length + ' 项 PASS</summary><ul class="checks">' + passes.map(function (c) {
+        return '<li class="ok"><span class="lv">PASS</span><span class="tx">' + esc(c.text) + '</span></li>';
+      }).join('') + '</ul></details>';
+    }
+    if (sec.summary) html += '<div class="allpass" style="color:var(--muted)">' + esc(sec.summary) + '</div>';
+    return '<div class="gate-res">' + html + '</div>';
+  }
+  function renderGateText(text) { return parseGateText(text).map(renderGateSection).join(''); }
+
+  // ---------- 顶部 KPI ----------
+  function renderKpis(d) {
+    var lines = d.projects, n = lines.length;
+    var gateOk = lines.filter(function (p) { return p.gate.fail === 0; }).length;
+    var preOk = lines.filter(function (p) { return p.preflight.fail === 0; }).length;
+    var comps = lines.map(function (p) { return parseFloat(p.completion); }).filter(function (x) { return !isNaN(x); });
+    var avg = comps.length ? (comps.reduce(function (a, b) { return a + b; }, 0) / comps.length).toFixed(1) + '%' : '—';
+    var k = [
+      { n: n, l: '复现线', s: '论文复现算例' },
+      { n: gateOk + '/' + n, l: '阶段门禁 0 FAIL', s: gateOk === n ? '全部通过' : (n - gateOk) + ' 条线未通过', cls: gateOk === n ? 'ok' : 'warn' },
+      { n: preOk + '/' + n, l: '开工预检 0 FAIL', s: preOk === n ? '全部通过' : (n - preOk) + ' 条线未通过', cls: preOk === n ? 'ok' : 'warn' },
+      { n: avg, l: '平均完成度', s: '按审计口径（通过 1 / 部分 0.5）' },
+      (function () { var pend = (d.decisions || []).filter(function (x) { return !x.decided; }).length; return { n: pend, l: '待决策', s: pend ? '需要人工决策' : '无', cls: pend ? 'warn' : '' }; })(),
+      { n: d.dead.length, l: '已排除（不再投入）', s: '避免重复尝试', cls: '' },
+      (function () {
+        var ss = d.solverSummary || { active: 0, bySolver: {} };
+        var act = Number(ss.active) || 0;
+        var fl = (ss.bySolver && ss.bySolver.fluent) || 0;
+        var sub = fl ? 'Fluent 运行中 ' + fl : (ss.bySolver && ss.bySolver.comsol ? 'COMSOL 活跃' : (ss.bySolver && ss.bySolver.openfoam ? 'OpenFOAM 活跃' : '无求解器在跑'));
+        var label = '';
+        (d.projects || []).forEach(function (p) { if (!label && p.solver && p.solver.fluent && p.solver.fluent.active) { var f = p.solver.fluent; label = 'Fluent ' + f.step + (f.target ? '/' + f.target : '') + ' 步'; } });
+        if (label) sub = label;
+        return { n: act, l: '求解器运行中', s: sub, cls: act ? 'ok' : '' };
+      })()
+    ];
+    $('#kpis').innerHTML = k.map(function (x) {
+      return '<div class="kpi ' + (x.cls || '') + '"><div class="n">' + esc(x.n) + '</div><div class="l">' + esc(x.l) + '</div><div class="s">' + esc(x.s) + '</div></div>';
+    }).join('');
+  }
+
+  function fmtNum(x, d) { if (x == null || x === '' || isNaN(Number(x))) return '—'; return Number(x).toFixed(d == null ? 1 : d); }
+  function fmtSci(x) { if (x == null || x === '' || isNaN(Number(x))) return '—'; return Number(x).toExponential(3); }
+  function solverChip(p) {
+    var s = p.solver || {}, f = s.fluent;
+    if (!f || !f.step) return '';
+    if (f.active) return '<span class="chip run"><i class="dot"></i>Fluent ' + esc(f.step) + (f.target ? '/' + esc(f.target) : '') + '</span>';
+    if (f.stale) return '<span class="chip warn">Fluent 停滞 ' + esc(f.step) + (f.target ? '/' + esc(f.target) : '') + '</span>';
+    if (f.target && f.step >= f.target) return '<span class="chip ok">Fluent 完成 ' + esc(f.step) + '/' + esc(f.target) + '</span>';
+    return '';
+  }
+  function gateChips(p) {
+    var g = p.gate, pf = p.preflight, out = '';
+    var gtxt, gcls;
+    if (g.fail > 0) { gtxt = '门禁 ' + g.fail + ' FAIL'; gcls = 'bad'; }
+    else if (g.fail === 0) { gtxt = '门禁 ' + g.checks + ' ✓'; gcls = 'ok'; }
+    else { gtxt = '门禁未跑'; gcls = ''; }
+    out += '<span class="chip ' + gcls + '">' + esc(gtxt) + '</span>';
+    var ptxt, pcls;
+    if (pf.fail > 0) { ptxt = '预检 ' + pf.fail + ' FAIL'; pcls = 'bad'; }
+    else if (pf.fail === 0) { ptxt = '预检 ' + pf.checks + ' ✓'; pcls = 'ok'; }
+    else { ptxt = '预检未运行'; pcls = ''; }
+    out += '<span class="chip ' + pcls + '">' + esc(ptxt) + '</span>';
+    if (p.completion) out += '<span class="chip">完成度 ' + esc(p.completion) + '</span>';
+    if (p.stage) out += '<span class="chip">' + esc(p.stage) + '</span>';
+    out += solverChip(p);
+    return out;
+  }
+
+  function renderList() {
+    var box = $('#list');
+    box.innerHTML = DATA.projects.map(function (p) {
+      var cls = 'proj' + (p.gate.fail === 0 ? ' ok' : (p.gate.fail > 0 ? ' bad' : '')) + (CURRENT === p.case ? ' sel' : '');
+      return '<button type="button" class="' + cls + '" data-case="' + esc(p.case) + '">'
+        + '<div class="p1"><span class="paper">' + esc(p.paper) + '</span><span class="ref">' + esc(p.ref) + '</span></div>'
+        + '<div class="p2">' + esc(p.case) + '</div>'
+        + '<div class="p3">' + gateChips(p) + '</div>'
+        + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.proj'), function (el) {
+      el.addEventListener('click', function () { selectProject(el.getAttribute('data-case')); });
+    });
+  }
+
+  var LAUNCHERS = [];
+  function launchButtons(p) {
+    var f = p.solver && p.solver.fluent;
+    var busy = f && (f.active || f.processAlive === true);
+    var out = '';
+    LAUNCHERS.filter(function (l) { return l.case === p.case; }).forEach(function (l) {
+      out += '<button class="btn" type="button" data-launch="' + esc(l.id) + '"' + (busy ? ' disabled title="Fluent 正在运行，演练档拒绝并发"' : '') + '>启动 Fluent 作业（' + esc(l.title || l.id) + '）</button>';
+    });
+    return out;
+  }
+  function renderFluentState(st) {
+    var out = $('#fluent-state-out'); if (!out) return;
+    if (!st || !st.ok) {
+      out.innerHTML = '<span class="chip warn">' + esc((st && st.error) || '读取失败') + '</span>';
+      return;
+    }
+    var d = st.data || {};
+    function row(label, val) {
+      if (val == null) return '';
+      var t = typeof val === 'string' ? val : JSON.stringify(val);
+      return '<div class="sline"><b>' + esc(label) + '</b> ' + esc(t.length > 300 ? t.slice(0, 300) + '…' : t) + '</div>';
+    }
+    var h = '<div class="sline sm">已连接 ' + esc(st.hostPort || '') + '（' + esc(st.connectSeconds) + ' s） · 读于 ' + esc(st.readAt || '') + ' · 只读未改参数</div>';
+    h += row('flow-time / step', d.rp);
+    h += row('粘性/湍流', d.viscous);
+    h += row('能量', d.energy);
+    h += row('组分', d.species && d.species.model ? { model: d.species.model, options: d.species.options } : d.species);
+    h += row('离散格式', d.methods);
+    h += row('松弛/控制', d.controls);
+    h += row('操作条件', d.operating);
+    h += row('残差判据', d.residual);
+    h += row('瞬态控制', d.transient);
+    if (Array.isArray(d.bc)) {
+      h += '<div class="sline"><b>边界条件（' + d.bc.length + ' 条）</b></div>';
+      d.bc.forEach(function (z) {
+        var t = JSON.stringify({ momentum: z.momentum, thermal: z.thermal, species: z.species });
+        h += '<div class="sline sm">' + esc(z.category) + ' / ' + esc(z.zone) + ': ' + esc(t.length > 260 ? t.slice(0, 260) + '…' : t) + '</div>';
+      });
+    }
+    out.innerHTML = h;
+  }
+  function bindFluentState() {
+    var b = $('#fluent-state-btn'); if (!b) return;
+    b.addEventListener('click', function () {
+      var out = $('#fluent-state-out');
+      if (out) out.textContent = '连接中…（pyfluent attach 约 6 s + 读参数约 4 s）';
+      b.disabled = true;
+      api('fluent/state?case=' + encodeURIComponent(CURRENT) + '&fresh=1').then(function (j) {
+        renderFluentState(j && j.state);
+        toast('实时参数：' + (j && j.state && j.state.ok ? '已读取' : '未连接/失败'), j && j.state && j.state.ok ? 'ok' : 'bad');
+      }).catch(function (e) { if (out) out.innerHTML = '<span class="chip warn">' + esc(e.message) + '</span>'; toast('读取失败：' + e.message, 'bad'); })
+        .then(function () { b.disabled = false; });
+    });
+  }
+  function bindComsol() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-comsol]'), function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-comsol');
+        var out = $('#comsol-out'); if (out) out.textContent = '调用中…（MCP 冷启动约 2 s）';
+        var p;
+        if (act === 'detect') p = api('mcp/status');
+        else if (act === 'models') p = api('mcp/tools').then(function (j) { return { ok: j.ok, data: { count: j.count, names: (j.tools || []).map(function (t) { return t.name; }) } } });
+        else if (act === 'start') {
+          if (typeof confirm === 'function' && !confirm('将调用 comsol_start_session（起 COMSOL server 会话，占 3–8 GB 内存）。确认？')) return;
+          p = post('mcp/call', { tool: 'comsol_start_session', args: {} });
+        } else if (act === 'end') {
+          if (typeof confirm === 'function' && !confirm('将调用 comsol_end_session（结束 COMSOL 会话）。确认？')) return;
+          p = post('mcp/call', { tool: 'comsol_end_session', args: {} });
+        }
+        if (!p) return;
+        p.then(function (j) {
+          if (out) out.textContent = JSON.stringify(j).slice(0, 600);
+          toast('COMSOL ' + act + '：' + (j.ok ? 'OK' : (j.error || '失败')), j.ok ? 'ok' : 'bad');
+        }).catch(function (e) { if (out) out.textContent = '失败：' + e.message; toast('COMSOL ' + act + ' 失败：' + e.message, 'bad'); });
+      });
+    });
+  }
+  function bindLaunch() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-launch]'), function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-launch');
+        var l = LAUNCHERS.filter(function (x) { return x.id === id; })[0];
+        if (!l) return;
+        var msg = '将运行（白名单 ' + l.id + '）：\n\n命令：' + l.python + ' ' + l.script + ' ' + (l.args || []).join(' ') + '\n工作目录：' + l.cwd + '\n日志：' + l.log + '\n预计时长：约 ' + (l.etaMin || '?') + ' 分钟\n\n确认启动？（可取消）';
+        if (typeof confirm === 'function' && !confirm(msg)) return;
+        b.disabled = true;
+        post('launch', { case: CURRENT, launcherId: id }).then(function (j) {
+          toast('已启动：pid ' + j.pid + '，日志 ' + j.log, 'ok');
+        }).catch(function (e) { toast('启动被拒/失败：' + e.message, 'bad'); b.disabled = false; });
+      });
+    });
+  }
+  function loadLaunchers() {
+    return api('launchers').then(function (j) { LAUNCHERS = j.launchers || []; if (CURRENT && DATA) renderDetail(); }).catch(function () {});
+  }
+  function solverSection(p) {
+    var s = p.solver || {}, f = s.fluent, c = s.comsol || {}, o = s.openfoam || {};
+    var h = '<div class="section-title">求解器活动</div><div class="solverbox">';
+    if (f && f.step) {
+      var pct = f.target ? Math.max(0, Math.min(100, Math.round(100 * f.step / f.target))) : 0;
+      var bad = (f.divergence || 0) + (f.nan || 0) + (f.limited || 0);
+      h += '<div class="srow"><span class="sname">Fluent' + (f.active ? ' <i class="dot"></i>' : '') + (f.stale ? ' <span class="chip warn">停滞</span>' : '') + '</span>'
+        + '<span class="smeta">' + esc(f.runTag || '') + ' · ' + esc(f.csvFile || '') + '</span></div>'
+        + '<div class="bar"><i style="width:' + pct + '%"></i></div>'
+        + '<div class="sline"><b>' + esc(f.step) + '</b>' + (f.target ? ' / ' + esc(f.target) + ' 步（' + pct + '%）' : ' 步（目标未知）') + ' · flow time ' + fmtNum(f.flowTime, 0) + ' s · ETA ' + (f.etaHours != null ? fmtNum(f.etaHours, 2) + ' h' : '—') + ' · ' + fmtNum(f.secPerStep, 2) + ' s/步</div>'
+        + '<div class="sline">Tmax ' + fmtNum(f.tmax, 1) + ' K · Tmin ' + fmtNum(f.tmin, 1) + ' K · wafer ' + fmtNum(f.monWafer, 1) + ' K · outlet ' + fmtNum(f.monOutlet, 1) + ' K</div>'
+        + '<div class="sline">MF_in ' + fmtSci(f.mfIn) + ' · MF_out ' + fmtSci(f.mfOut) + (f.mfIn ? ' · 差 ' + fmtNum(100 * (f.mfOut + f.mfIn) / (-f.mfIn), 1) + '%' : '') + ' · cont_end ' + fmtSci(f.contEnd) + '</div>'
+        + '<div class="sline">异常计数：div ' + (f.divergence || 0) + ' · nan ' + (f.nan || 0) + ' · limited ' + (f.limited || 0) + (bad > 0 ? ' <span class="chip bad">有异常</span>' : ' <span class="chip ok">0</span>') + ' · 进程 ' + (f.processAlive === true ? '在' : (f.processAlive === false ? '不在' : '未知')) + '</div>'
+        + (f.residuals ? '<div class="sline">末次迭代残差：cont ' + fmtSci(f.residuals.continuity) + ' · energy ' + fmtSci(f.residuals.energy) + ' · x ' + fmtSci(f.residuals.xVelocity) + ' · y ' + fmtSci(f.residuals.yVelocity) + ' · z ' + fmtSci(f.residuals.zVelocity) + ' · o2 ' + fmtSci(f.residuals.o2) + ' · s8 ' + fmtSci(f.residuals.s8) + ' · moo3 ' + fmtSci(f.residuals.moo3) + '</div>' : '')
+        + (f.autosave && f.autosave.latest ? '<div class="sline">最近自动存盘：' + esc(f.autosave.latest) + (f.autosave.at ? '（' + esc(String(f.autosave.at).slice(11, 19)) + '）' : '') + '</div>' : '')
+        + '<div class="sline sm">更新于 ' + esc(String(f.updated || '—').replace('T', ' ')) + ' · ' + esc(f.runDir || '') + (f.targetSource ? ' · 目标来源：' + esc(f.targetSource) : '') + '</div>';
+    } else {
+      h += '<div class="srow"><span class="sdesc">Fluent：无运行产物</span></div>';
+    }
+    h += '<div class="statebox"><div class="srow"><span class="sname">求解器内部参数（实时）</span>'
+      + '<span class="sacts"><button class="mini" type="button" id="fluent-state-btn">读取实时参数（约 10 s）</button></span></div>'
+      + '<div id="fluent-state-out" class="sline sm">点按钮用 pyfluent 连接正在运行的 Fluent，读 viscous / energy / species / 离散格式 / 松弛因子 / 操作条件 / 残差判据 / 边界条件（只读，不 exit）。</div></div>';
+    h += '<div class="srow"><span class="sname">COMSOL</span><span class="sdesc">' + (c.connected ? '已连接' : '未连接') + (c.recentMph && c.recentMph.length ? ' · 最近模型 ' + esc(c.recentMph[0].mtime) + ' · ' + esc(c.recentMph[0].path) : ' · 无 .mph') + '</span>'
+      + '<span class="sacts"><button class="mini" type="button" data-comsol="detect">检测</button><button class="mini" type="button" data-comsol="start" title="需要空闲内存 ≥ 3 GB，Fluent 在跑时不要点">启动会话</button><button class="mini" type="button" data-comsol="models">模型列表</button><button class="mini" type="button" data-comsol="end" title="结束 COMSOL 会话（MCP end_session）">结束会话</button></span></div>'
+      + '<div id="comsol-out" class="sline sm"></div>';
+    h += '<div class="srow"><span class="sname">OpenFOAM</span><span class="sdesc">' + (o.installed ? (o.validated ? '已安装，已验收' : '已安装，未验收（无算例）') : '未安装') + (o.cases ? ' · controlDict ' + esc(o.cases) + ' 个' : '') + '</span></div>';
+    return h + '</div>';
+  }
+  function expiredNotice(p) {
+    var f = p.solver && p.solver.fluent; var pm = DATA && DATA.projectsMtime;
+    if (!f || !f.active || !f.updated || !pm) return '';
+    var up = Date.parse(String(f.updated).replace(' ', 'T'));
+    var pmi = Date.parse(pm);
+    if (isNaN(up) || isNaN(pmi) || up - pmi <= 24 * 3600 * 1000) return '';
+    return '<div class="notice">登记状态快照为 ' + esc(String(pm).slice(0, 10)) + '；检测到 ' + esc(String(f.updated).slice(0, 10)) + ' 的 Fluent 运行（' + esc(f.step) + '/' + esc(f.target || '?') + '）。上方状态文案可能过期。</div>';
+  }
+  function renderDetail() {
+    var box = $('#detail');
+    if (!CURRENT || !DATA) { box.innerHTML = '<div class="loading">从左侧选择一条复现线，此处显示其状态、门禁与预检结果。</div>'; return; }
+    var p = DATA.projects.filter(function (x) { return x.case === CURRENT; })[0];
+    if (!p) return;
+    var ev = p.evidence.map(function (e) { return e.step + ' ' + e.count; }).join(' · ');
+    var html = ''
+      + '<div class="detail-head"><div><h2>' + esc(p.paper) + '</h2><div class="sub">' + esc(p.case) + (p.ref ? ' · ' + esc(p.ref) : '') + '</div></div>'
+      + '<div class="acts">' + launchButtons(p) + '<button class="btn primary" id="d-gate">重新运行门禁与预检</button></div></div>'
+      + solverSection(p)
+      + expiredNotice(p)
+      + '<div class="section-title">状态</div><div class="state">' + esc(p.state) + '</div>'
+      + '<div class="kv"><span>阶段 <b>' + esc(p.stage || '—') + '</b></span><span>完成度 <b>' + esc(p.completion || '—') + '</b></span><span>证据物 <b>' + esc(ev || '—') + '</b></span><span>门禁表 <b>' + p.gatesRows + ' 行</b></span></div>'
+      + '<div class="next"><b>后续安排</b>' + esc(p.next || '—') + '</div>'
+      + '<div class="section-title">门禁与预检结果</div><div id="d-gate-out">' + (GATE_RES[CURRENT] ? renderGateText(GATE_RES[CURRENT]) : '<div class="loading">本页尚未重新运行。点击右上角「重新运行门禁与预检」，或查看下方 gates.md。</div>') + '</div>'
+      + '<div class="section-title">门禁表 <span class="chip">gates.md</span></div><div id="d-gates" class="md"><div class="loading">读取中…</div></div>';
+    box.innerHTML = html;
+    $('#d-gate').addEventListener('click', function () { runGate(CURRENT); });
+    bindLaunch();
+    bindComsol();
+    bindFluentState();
+    api('gates?case=' + encodeURIComponent(CURRENT)).then(function (j) {
+      var el = $('#d-gates'); if (!el) return;
+      el.innerHTML = j.text ? mdToHtml(j.text) : '<div class="loading">（没有 gates.md）</div>';
+    }).catch(function (e) { var el = $('#d-gates'); if (el) el.innerHTML = '<div class="fatal">读取失败：' + esc(e.message) + '</div>'; });
+  }
+
+  function runGate(kase) {
+    var out = $('#d-gate-out'); if (!out) return;
+    out.innerHTML = '<div class="loading">运行中…（sim_gate + sim_preflight）</div>';
+    var btn = $('#d-gate'); if (btn) btn.disabled = true;
+    post('gate', { case: kase }).then(function (j) {
+      GATE_RES[kase] = '=== sim_gate ===\n' + j.gate + '\n=== sim_preflight ===\n' + j.preflight;
+      if (CURRENT === kase && $('#d-gate-out')) $('#d-gate-out').innerHTML = renderGateText(GATE_RES[kase]);
+      toast('门禁与预检已重新运行：' + kase, 'ok');
+      return refresh(false);
+    }).catch(function (e) { if (out) out.innerHTML = '<div class="fatal">失败：' + esc(e.message) + '</div>'; toast('门禁与预检重新运行失败：' + e.message, 'bad'); })
+      .then(function () { var b = $('#d-gate'); if (b) b.disabled = false; });
+  }
+
+  function selectProject(kase) {
+    CURRENT = kase;
+    if (location.hash.indexOf('case=') < 0) history.replaceState(null, '', '#case=' + kase);
+    renderList(); renderDetail(); renderSuggest(); if (!SUGGEST[kase]) loadSuggest(false);
+  }
+
+  // ---------- 右侧：AI 路线 ----------
+  var SUGGEST = {};
+  function ledgerFor(kind, ref) {
+    var L = (DATA && DATA.decisionsLedger) || [];
+    for (var i = L.length - 1; i >= 0; i--) { if (L[i].kind === kind && L[i].ref === ref) return L[i]; }
+    return null;
+  }
+  function routeActions(r, isAi) {
+    var rec = CURRENT ? ledgerFor('route', CURRENT + '::' + r.title) : null;
+    var detail = '<button class="mini" type="button" data-route-detail="' + esc(r.title) + '">详情</button>';
+    if (rec) return '<div class="rm">' + detail + ' <span class="chip ' + (rec.choice === 'adopt' ? 'ok' : 'bad') + '">已' + (rec.choice === 'adopt' ? '采纳' : '否决') + '：' + esc(rec.note || rec.at) + '</span></div>';
+    return '<div class="rm">' + detail + ' <button class="mini" type="button" data-route-adopt="' + esc(r.title) + '" data-ai="' + (isAi ? '1' : '0') + '">采纳</button> <button class="mini" type="button" data-route-reject="' + esc(r.title) + '" data-ai="' + (isAi ? '1' : '0') + '">否决</button></div>';
+  }
+  function bindRouteActions() {
+    function act(kind, title) {
+      var ref = CURRENT + '::' + title;
+      if (typeof confirm === 'function' && !confirm((kind === 'adopt' ? '采纳' : '否决') + '路线「' + title.slice(0, 50) + '」？')) return;
+      post('decisions', { kind: 'route', case: CURRENT, ref: ref, choice: kind }).then(function () { toast('已' + (kind === 'adopt' ? '采纳' : '否决') + '：' + title.slice(0, 30), 'ok'); return refresh(true); }).catch(function (e) { toast('记录失败：' + e.message, 'bad'); });
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('[data-route-adopt]'), function (b) { b.addEventListener('click', function () { act('adopt', b.getAttribute('data-route-adopt')); }); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-route-reject]'), function (b) { b.addEventListener('click', function () { act('reject', b.getAttribute('data-route-reject')); }); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-route-detail]'), function (b) {
+      b.addEventListener('click', function (ev) { ev.stopPropagation(); openRouteBrief(b.getAttribute('data-route-detail')); });
+    });
+  }
+  // ---------- 决策详情弹层（深入分析） ----------
+  function renderBrief(b, extra, source) {
+    if (!b) return '<div class="loading">没有这份路线的深入分析（briefs.js 未覆盖）。</div>';
+    var h = '';
+    h += '<div class="bf-one">' + esc(b.oneLine || '') + '</div>';
+    h += '<div class="bf-rec"><span class="chip ' + (b.confidence === 'high' ? 'ok' : (b.confidence === 'low' ? 'bad' : 'warn')) + '">置信 ' + esc(b.confidence || '—') + '</span><span class="bf-q">建议：' + esc(b.recommend || '') + '</span></div>';
+    if (b.facts && b.facts.length) {
+      h += '<div class="bf-h">事实与数字（有出处）</div><div class="tablewrap"><table class="bf-table"><thead><tr><th>项</th><th>值</th><th>出处</th></tr></thead><tbody>';
+      b.facts.forEach(function (f) { h += '<tr><td>' + esc(f.k) + '</td><td>' + esc(f.v) + '</td><td class="src">' + esc(f.src || '') + '</td></tr>'; });
+      h += '</tbody></table></div>';
+    }
+    if (b.reasoning && b.reasoning.length) h += '<div class="bf-h">推理链</div><ol class="bf-ol">' + b.reasoning.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol>';
+    if (b.options && b.options.length) {
+      h += '<div class="bf-h">选项与代价</div><div class="bf-opts">' + b.options.map(function (o) {
+        var isRec = !!o.verdict && /^推荐/.test(String(o.verdict));
+        return '<div class="bf-opt' + (isRec ? ' rec' : '') + '"><div class="bf-opt-h"><b>' + esc(o.label) + '</b><span class="chip">' + esc(o.cost || '') + '</span>' + (o.verdict ? '<span class="chip' + (isRec ? ' ok' : '') + '">' + esc(o.verdict) + '</span>' : '') + '</div>'
+          + (o.upside ? '<div class="sline"><b>利</b> ' + esc(o.upside) + '</div>' : '')
+          + (o.downside ? '<div class="sline"><b>弊</b> ' + esc(o.downside) + '</div>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+    if (b.counter && b.counter.length) h += '<div class="bf-h">反方证据 / 风险</div><ul class="bf-ul">' + b.counter.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    if (b.flips && b.flips.length) h += '<div class="bf-h">什么会翻转这个判断</div><ul class="bf-ul">' + b.flips.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    if (b.physics) h += '<div class="bf-h">物理背景（为什么成立）</div><div class="bf-phy">' + esc(b.physics) + '</div>';
+    if (b.refs && b.refs.length) h += '<div class="bf-h">引用</div><div class="ev">' + b.refs.map(esc).join('<br>') + '</div>';
+    if (extra) h += extra;
+    if (source === 'ai') h += '<div class="src" style="margin-top:8px">由 DSH 默认模型生成 · 未验证（数字请回 gates.md / docs 核对）</div>';
+    var srcNote = source === 'ai' ? 'AI 生成（证据包来自 gates.md / case.json / 审计段）' : (source === 'static' ? 'briefs.js（有出处的静态分析，非模型生成）' : '未标注来源（旧数据）');
+    h += '<div class="sline sm" style="margin-top:10px">这份分析来自 ' + srcNote + '；引用的数字以对应 gates.md / docs 为准。</div>';
+    return h;
+  }
+  var BRIEF_CTX = null;
+  function syncModalOpen() {
+    var bm = $('#brief-modal'), lm = $('#llm-modal');
+    var any = (bm && !bm.hidden) || (lm && !lm.hidden);
+    if (document.body && document.body.classList) document.body.classList.toggle('modal-open', !!any);
+  }
+  var BRIEF_GEN_SEQ = 0;
+  function openBrief(title, bodyHtml, ctx) {
+    BRIEF_GEN_SEQ++; // 换条目/重开时让上一个条目的在途生成请求作废
+    BRIEF_CTX = ctx || null;
+    $('#brief-title').textContent = title || '决策详情';
+    $('#brief-body').innerHTML = bodyHtml;
+    $('#brief-modal').hidden = false;
+    syncModalOpen();
+    var ab = $('#brief-ai');
+    if (ab) { ab.hidden = !(ctx && ctx.case && ctx.title); ab.disabled = false; ab.textContent = (ctx && (ctx.hasStatic || ctx.hasAi)) ? '用 AI 再生成一份' : '用 AI 生成分析'; }
+  }
+  function aiBriefGenerate() {
+    if (!BRIEF_CTX || !BRIEF_CTX.case || !BRIEF_CTX.title) return;
+    var ctx = BRIEF_CTX, seq = ++BRIEF_GEN_SEQ, wasHas = !!(ctx.hasStatic || ctx.hasAi);
+    ctx.generating = true;
+    var ab = $('#brief-ai'); if (ab) { ab.disabled = true; ab.textContent = 'AI 生成中…（约 10–30 秒）'; }
+    var prevBody = $('#brief-body').innerHTML;
+    $('#brief-body').innerHTML = '<div class="loading">AI 正在读证据（gates.md / case.json / 审计段 / 项目状态）并生成分析…</div>';
+    // 首次生成不强制重算（命中缓存免费）；已有内容的「再生成一份」才 force
+    post('brief/generate', { case: ctx.case, title: ctx.title, kind: ctx.kind || 'route', force: wasHas }).then(function (j) {
+      if (!j.ok) throw new Error(j.error || '生成失败');
+      if (seq !== BRIEF_GEN_SEQ || ($('#brief-modal') && $('#brief-modal').hidden) || BRIEF_CTX !== ctx) return; // 已关闭/换了条目：丢弃
+      $('#brief-body').innerHTML = (ctx.topHtml || '') + renderBrief(j.brief, '', 'ai');
+      ctx.hasAi = true; ctx.hasStatic = false; // 回写：再点「再生成」必须 force，否则只命缓存
+      ctx.generating = false;
+      if (ab) { ab.disabled = false; ab.textContent = '用 AI 再生成一份'; }
+      // 回写客户端缓存，重开同一路线/决策也能看到
+      try {
+        var s = SUGGEST[ctx.case];
+        if (s) {
+          var arr = ctx.kind === 'decision' ? (s.decisionBriefs || []) : (s.routes || []).concat(s.aiRoutes || []);
+          arr.forEach(function (r) { if (ctx.kind === 'decision' ? r.q === ctx.title : r.title === ctx.title) { r.brief = j.brief; r.briefSource = 'ai'; } });
+          renderSuggest();
+        }
+      } catch (e) {}
+      toast('AI 分析已生成' + (j.cached ? '（缓存命中）' : ''), 'ok');
+    }).catch(function (e) {
+      if (seq !== BRIEF_GEN_SEQ || BRIEF_CTX !== ctx || ($('#brief-modal') && $('#brief-modal').hidden)) return;
+      ctx.generating = false;
+      var msg = 'AI 生成失败：' + e.message;
+      // 失败时恢复原正文（请求前保存的 prevBody），在顶部加错误条
+      $('#brief-body').innerHTML = '<div class="fatal">' + esc(msg) + '</div>' + prevBody;
+      if (ab) { ab.disabled = false; ab.textContent = wasHas ? '用 AI 再生成一份' : '用 AI 生成分析'; }
+      toast(msg, 'bad');
+    });
+  }
+  function closeBrief() { var m = $('#brief-modal'); if (m) m.hidden = true; BRIEF_GEN_SEQ++; syncModalOpen(); }
+  function openRouteBrief(title) {
+    if (!CURRENT) return;
+    var s = SUGGEST[CURRENT] || {};
+    var all = (s.routes || []).concat(s.aiRoutes || []);
+    var r = all.filter(function (x) { return x.title === title; })[0];
+    var b = r && r.brief;
+    var src = r && r.briefSource || null;
+    openBrief('决策详情 · ' + title, renderBrief(b, '', src), { case: CURRENT, title: title, kind: 'route', hasStatic: src === 'static', hasAi: src === 'ai' });
+  }
+  function openDecisionBrief(q, x) {
+    var b = null, src = null;
+    if (CURRENT) {
+      var s = SUGGEST[CURRENT] || {};
+      (s.decisionBriefs || []).forEach(function (d) { if (d.q === q) { b = d.brief; src = d.briefSource || null; } });
+      if (!b && x && x.brief) { b = x.brief; src = x.briefSource || null; }
+      var head = '<div class="bf-q-title">' + esc(q) + '</div>' + (x ? '<div class="sline sm">登记建议：' + esc(x.recommend || '') + ' · 选项：' + esc(x.options || '') + ' · 不定的影响：' + esc(x.cost || '') + '</div>' : '');
+      var dctx = { case: CURRENT, title: q, kind: 'decision', hasStatic: src === 'static', hasAi: src === 'ai', topHtml: head };
+      openBrief('待决策详情', head + renderBrief(b, '', src), dctx);
+      if (!b) {
+        // SUGGEST 还没回来（或没带 brief）：向服务端要一次（AI 缓存优先，其次静态 briefs.js）
+        api('decision-brief?case=' + encodeURIComponent(CURRENT) + '&q=' + encodeURIComponent(q)).then(function (j) {
+          if (!j || !j.ok || !j.brief || BRIEF_CTX !== dctx || dctx.generating) return;
+          dctx.hasStatic = j.briefSource === 'static'; dctx.hasAi = j.briefSource === 'ai';
+          $('#brief-body').innerHTML = head + renderBrief(j.brief, '', j.briefSource || null);
+          var ab2 = $('#brief-ai'); if (ab2) ab2.textContent = (dctx.hasStatic || dctx.hasAi) ? '用 AI 再生成一份' : '用 AI 生成分析';
+        }).catch(function () {});
+      }
+      return;
+    }
+    openBrief('待决策详情', renderBrief(null));
+  }
+  function routeCard(r, isAi) {
+    var stCls = r.status === 'candidate' ? '' : (r.status === 'blocked' || r.status === 'sealed' || r.status === 'dead' ? ' ' + r.status : (r.status === 'unknown-theory' ? ' unknown-theory' : ''));
+    var html = '<div class="route' + (isAi ? ' ai' : '') + stCls + '">'
+      + '<div class="rt">' + esc(r.title) + '</div>'
+      + '<div class="rm"><span class="chip' + (r.status === 'candidate' ? ' ok' : (r.status === 'dead' ? ' bad' : ' warn')) + '">' + esc(r.statusLabel || r.status || '') + '</span>' + (r.cost ? '<span class="chip">' + esc(r.cost) + '</span>' : '') + '</div>'
+      + (r.summary ? '<div class="rs">' + esc(r.summary) + '</div>' : '');
+    if (r.steps && r.steps.length) html += '<ol>' + r.steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
+    if (r.theory && r.theory.length) {
+      html += '<div class="lab">理论基础</div>';
+      r.theory.forEach(function (th) { html += '<span class="th">' + esc(th.name) + (th.ref ? '<small>' + esc(th.ref) + '</small>' : '') + '</span>'; });
+    }
+    if (r.evidence && r.evidence.length) html += '<div class="lab">出处</div><div class="ev">' + r.evidence.map(esc).join('<br>') + '</div>';
+    if (isAi) html += '<div class="src">由 DSH 默认模型生成 · 未验证</div>';
+    html += routeActions(r, isAi);
+    return html + '</div>';
+  }
+  function renderSuggest() {
+    var box = $('#s-list'); if (!box) return;
+    var s = SUGGEST[CURRENT];
+    if (!CURRENT) { box.innerHTML = '<div class="loading">请选择一条复现线…</div>'; return; }
+    if (!s) { box.innerHTML = '<div class="loading">读取中…</div>'; return; }
+    var html = '';
+    if (s.note) { html += '<p class="aside-note">' + esc(s.note) + '</p>'; }
+    if (s.aiError) html += '<div class="err" style="margin-bottom:8px">AI 生成失败：' + esc(s.aiError) + '</div>';
+    var routes = s.routes || [], ai = s.aiRoutes || [];
+    if (ai.length) {
+      html += '<div class="lab" style="margin-top:0">AI 生成（' + esc((s.aiAt || '').slice(0, 16).replace('T', ' ')) + '）</div>';
+      html += ai.map(function (r) { return routeCard(r, true); }).join('');
+    }
+    if (routes.length) {
+      html += '<div class="lab">有出处的事实路线（docs 原文）</div>';
+      html += routes.map(function (r) { return routeCard(r, false); }).join('');
+    }
+    if (!html) html = '<div class="loading">这条线没有登记的候选路线。</div>';
+    box.innerHTML = html;
+    bindRouteActions();
+  }
+  function loadSuggest(useAi) {
+    var kase = CURRENT; if (!kase) return;
+    var box = $('#s-list'); if (box) box.innerHTML = '<div class="loading">' + (useAi ? 'AI 生成中（约 10–30 秒）…' : '读取中…') + '</div>';
+    var q = 'suggest?case=' + encodeURIComponent(kase) + (useAi ? '&ai=1&force=1' : '');
+    var pr = useAi ? post('suggest', { case: kase, ai: true }) : api(q);
+    pr.then(function (j) {
+      delete j.ok; SUGGEST[kase] = j;
+      if (CURRENT === kase) renderSuggest();
+      if (useAi) toast(j.aiError ? 'AI 生成失败：' + j.aiError : 'AI 路线已更新（' + (j.aiRoutes || []).length + ' 条）', j.aiError ? 'bad' : 'ok');
+    }).catch(function (e) { if ($('#s-list')) $('#s-list').innerHTML = '<div class="fatal">读取失败：' + esc(e.message) + '</div>'; toast('路线读取失败：' + e.message, 'bad'); });
+  }
+  // ---------- tabs ----------
+  // 决策台：待决策事项可点「选项」做出决定（写进 projects.json 的 decided + decisions.jsonl 台账）
+  function decisionChoices(x) {
+    var opts = String(x.options || '').split(/\s*\/\s*/).map(function (s) { return s.trim(); }).filter(Boolean);
+    return opts;
+  }
+  function decide(kind, ref, choice, note) {
+    return post('decisions', { kind: kind, ref: ref, choice: choice, note: note || '' }).then(function (j) {
+      toast('已记录决定：' + choice, 'ok');
+      return refresh(true);
+    }).catch(function (e) { toast('决定失败：' + e.message, 'bad'); });
+  }
+  function renderDecisions() {
+    var d = DATA.decisions;
+    var pending = d.filter(function (x) { return !x.decided; });
+    $('#n-dec').textContent = pending.length;
+    $('#tab-decisions').innerHTML = d.length ? d.map(function (x, i) {
+      var decided = x.decided;
+      var btns = '';
+      if (!decided) {
+        decisionChoices(x).forEach(function (c) {
+          btns += '<button class="btn dec-choice" type="button" data-dec-ref="' + esc(x.q) + '" data-dec-choice="' + esc(c) + '">' + esc(c) + '</button>';
+        });
+        btns += '<button class="btn" type="button" data-dec-custom="' + esc(x.q) + '">自定义…</button>';
+        btns += '<button class="btn" type="button" data-dec-detail="' + esc(x.q) + '">详情</button>';
+      }
+      return '<div class="dec' + (decided ? ' decided' : '') + '"><div class="q">' + (i + 1) + '. ' + esc(x.q) + (decided ? ' <span class="chip ' + (decided.choice === decisionChoices(x)[0] ? 'ok' : 'warn') + '">已决定：' + esc(decided.choice) + '</span>' : '') + '</div><dl>'
+        + '<dt>关联复现线</dt><dd>' + esc(x.blocks) + '</dd>'
+        + '<dt>选项</dt><dd>' + esc(x.options) + '</dd>'
+        + '<dt>未决策的影响</dt><dd>' + esc(x.cost) + '</dd></dl>'
+        + '<div class="rec">建议：' + esc(x.recommend) + '</div>'
+        + (decided ? '<div class="sline sm">' + esc(decided.at || '') + (decided.note ? ' · ' + esc(decided.note) : '') + '</div>' : '<div class="dec-acts">' + btns + '</div>')
+        + '</div>';
+    }).join('') : '<div class="loading">当前无登记的待决策事项。</div>';
+    Array.prototype.forEach.call(document.querySelectorAll('[data-dec-choice]'), function (b) {
+      b.addEventListener('click', function () {
+        var ref = b.getAttribute('data-dec-ref'); var ch = b.getAttribute('data-dec-choice');
+        if (typeof confirm === 'function' && !confirm('对「' + ref.slice(0, 60) + '…」做出决定：' + ch + '？\n（会写入 var/projects.json，并备份）')) return;
+        b.disabled = true;
+        decide('decision', ref, ch);
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-dec-detail]'), function (b) {
+      b.addEventListener('click', function () {
+        var q = b.getAttribute('data-dec-detail');
+        var item = (DATA.decisions || []).filter(function (z) { return z.q === q; })[0] || null;
+        openDecisionBrief(q, item);
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-dec-custom]'), function (b) {
+      b.addEventListener('click', function () {
+        var ref = b.getAttribute('data-dec-custom');
+        var v = typeof prompt === 'function' ? prompt('自定义决定（写清楚内容）：', '') : '';
+        if (!v || !v.trim()) return;
+        decide('decision', ref, v.trim());
+      });
+    });
+  }
+  function renderDead() {
+    var d = DATA.dead;
+    $('#n-dead').textContent = d.length;
+    $('#tab-dead').innerHTML = d.length ? '<div class="deadlist">' + d.map(function (x) {
+      return '<div class="dead"><div class="what">' + esc(x.what) + '</div><div class="why">' + esc(x.why) + '</div></div>';
+    }).join('') + '</div>' : '<div class="loading">暂无已排除事项。</div>';
+  }
+  function renderRuns() {
+    return api('runs').then(function (j) {
+      var all = j.runs || [];
+      // B1：同 runKey 只显示最后一条（append-only 台账，状态变化追加行）
+      var latest = {}, order = [];
+      all.forEach(function (x, i) {
+        var k = x.runKey || ('_manual_' + i);
+        if (latest[k] === undefined) order.push(k);
+        latest[k] = x;
+      });
+      var runs = order.map(function (k) { return latest[k]; });
+      $('#n-runs').textContent = runs.length;
+      var srcLabel = { manual: '手工', auto: '自动', launch: '启动', queue: '队列' };
+      $('#runs').innerHTML = runs.length ? runs.slice().reverse().map(function (x) {
+        var cls = x.status === 'done' ? 'ok' : (x.status === 'failed' ? 'bad' : (x.status === 'running' ? 'warn' : ''));
+        var src = x.source || 'manual';
+        return '<li class="runrow"><span class="t">' + esc(String(x.at).slice(0, 16).replace('T', ' ')) + '</span>'
+          + '<span class="chip ' + cls + '">' + esc(x.status) + '</span>'
+          + '<span class="chip src ' + esc(src) + '">' + esc(srcLabel[src] || src) + '</span>'
+          + '<span class="c">' + esc(x.case) + '</span><span class="tt">' + esc(x.title) + '</span>'
+          + (x.summary ? '<span class="sm">— ' + esc(x.summary) + '</span>' : '')
+          + (x.evidence ? '<span class="ev">' + esc(x.evidence) + '</span>' : '') + '</li>';
+      }).join('') : '<li class="loading">暂无记录。每次求解、几何修改或未通过的尝试均建议登记。</li>';
+    }).catch(function (e) { $('#runs').innerHTML = '<li class="fatal">读取失败：' + esc(e.message) + '</li>'; });
+  }
+  function syncRuns() {
+    var b = $('#r-sync'); if (b) b.disabled = true;
+    post('sync', {}).then(function (j) {
+      toast('已同步运行记录：新增 ' + (j.appended || 0) + ' 条', 'ok');
+      renderRuns();
+    }).catch(function (e) { toast('同步失败：' + e.message, 'bad'); })
+      .then(function () { var x = $('#r-sync'); if (x) x.disabled = false; });
+  }
+  function switchTab(name) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) { t.classList.toggle('on', t.getAttribute('data-tab') === name); });
+    ['search', 'decisions', 'dead', 'runs', 'jobs'].forEach(function (t) { $('#tab-' + t).hidden = (t !== name); });
+    if (name === 'runs') renderRuns();
+    if (name === 'jobs') { loadJobLaunchers(); renderJobs(); startJobsTimer(); } else stopJobsTimer();
+  }
+
+  // ---------- 检索 ----------
+  function renderSearch(q) {
+    var box = $('#hits');
+    box.innerHTML = '<div class="loading">检索中…（嵌入 + 重排，约 2–4 秒）</div>';
+    post('search', { query: q, top: 5 }).then(function (j) {
+      var hits = j.hits || [];
+      box.innerHTML = hits.length ? hits.map(function (h) {
+        return '<div class="hit"><div class="row1"><span class="rank">#' + h.rank + '</span><span class="score">' + h.score.toFixed(3) + '</span><span class="path">' + esc(h.path) + '</span></div>'
+          + '<div class="heading">' + esc(h.heading || '（文首）') + '</div>'
+          + '<div class="snippet">' + esc(h.snippet) + '</div>'
+          + '<div class="foot"><button type="button" class="mini" data-copy="' + esc(h.path) + '">复制路径</button></div></div>';
+      }).join('') : '<div class="loading">没有命中。换个说法再试。</div>';
+      Array.prototype.forEach.call(box.querySelectorAll('.mini'), function (b) {
+        b.addEventListener('click', function () {
+          var txt = b.getAttribute('data-copy');
+          if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function () { toast('已复制：' + txt, 'ok'); }).catch(function () { toast('复制失败', 'bad'); });
+          else toast(txt, '');
+        });
+      });
+    }).catch(function (e) { box.innerHTML = '<div class="fatal">检索失败：' + esc(e.message) + '</div>'; });
+  }
+
+  // ---------- 作业（C1） ----------
+  var JOBS = [], JOBS_TIMER = null, JOB_CUR = null, JOB_LAUNCHERS = [];
+  function fmtDur(a, b) {
+    if (!a || !b) return '—';
+    var s = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 1000));
+    return s < 60 ? s + ' s' : Math.floor(s / 60) + ' 分 ' + (s % 60) + ' s';
+  }
+  function renderJobs() {
+    return api('jobs').then(function (j) {
+      JOBS = j.jobs || [];
+      $('#n-jobs').textContent = JOBS.length;
+      $('#j-list').innerHTML = JOBS.length ? JOBS.slice().reverse().map(function (x) {
+        var cls = x.status === 'done' ? 'ok' : (x.status === 'failed' ? 'bad' : (x.status === 'running' || x.status === 'blocked' ? 'warn' : ''));
+        var pct = '';
+        if (x.status === 'running') pct = ' · 运行中（pid ' + esc(x.pid) + '）';
+        return '<div class="jobrow" data-job="' + esc(x.id) + '"><span class="jid">' + esc(x.id) + '</span>'
+          + '<span class="chip ' + cls + '">' + esc(x.status) + '</span>'
+          + '<span class="c">' + esc(x.case) + ' · ' + esc(x.solver) + '</span><span class="tt">' + esc(x.title) + '</span>'
+          + '<span class="sm">' + esc(fmtDur(x.startedAt || x.createdAt, x.endedAt || x.updatedAt || new Date().toISOString())) + pct + '</span>'
+          + (x.gate && x.gate.reason ? '<span class="gate-reason">' + esc(x.gate.reason) + '</span>' : '')
+          + '<span class="acts">' + ((x.status === 'queued' || x.status === 'blocked' || x.status === 'running') ? '<button class="mini" data-jcancel="' + esc(x.id) + '">取消</button>' : '') + '</span></div>';
+      }).join('') : '<div class="loading">暂无作业。选择白名单条目后点「提交作业」。</div>';
+      Array.prototype.forEach.call(document.querySelectorAll('[data-jcancel]'), function (b) {
+        b.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          post('jobs/' + encodeURIComponent(b.getAttribute('data-jcancel')) + '/cancel', {}).then(function (r) {
+            toast(r.note || '已取消', 'ok'); renderJobs();
+          }).catch(function (e) { toast('取消失败：' + e.message, 'bad'); });
+        });
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.jobrow'), function (el) {
+        el.addEventListener('click', function () { showJob(el.getAttribute('data-job')); });
+      });
+      if (JOB_CUR) showJob(JOB_CUR);
+    }).catch(function (e) { $('#j-list').innerHTML = '<div class="fatal">读取失败：' + esc(e.message) + '</div>'; });
+  }
+  function showJob(id) {
+    JOB_CUR = id;
+    return api('jobs/' + encodeURIComponent(id)).then(function (j) {
+      var x = j.job; if (!x) return;
+      var box = $('#j-detail'); box.hidden = false;
+      var pct = (x.status === 'running' || x.status === 'done') ? '<div class="bar"><i style="width:100%"></i></div>' : '';
+      box.innerHTML = '<div class="jd-head"><b>' + esc(x.id) + '</b> <span class="chip">' + esc(x.status) + '</span> <span class="sm">' + esc(x.case) + ' · ' + esc(x.solver) + ' · ' + esc(x.backend) + '</span></div>'
+        + '<div class="sline">创建 ' + esc(String(x.createdAt || '').replace('T', ' ')) + (x.startedAt ? ' · 开始 ' + esc(String(x.startedAt).replace('T', ' ')) : '') + (x.endedAt ? ' · 结束 ' + esc(String(x.endedAt).replace('T', ' ')) : '') + (x.pid ? ' · pid ' + esc(x.pid) : '') + '</div>'
+        + (x.gate && x.gate.reason ? '<div class="sline">闸门：' + esc(x.gate.reason) + '</div>' : '')
+        + pct
+        + '<div class="sline">日志：' + esc(x.log || '—') + ' · 产物目录：' + esc(x.runDir || '—') + (x.logTail ? ' <a href="/api/simdesk/jobs/' + encodeURIComponent(x.id) + '/export.csv" target="_blank">导出 monitors.csv</a>' : '') + '</div>'
+        + '<pre class="logtail">' + esc(x.logTail || '（暂无日志）') + '</pre>'
+        + '<div class="section-title">监控回读与基线对账</div><div id="jd-chart"><div class="loading">读取 monitors…</div></div>';
+      loadMonitors(id);
+    }).catch(function (e) { var b = $('#j-detail'); if (b) { b.hidden = false; b.innerHTML = '<div class="fatal">' + esc(e.message) + '</div>'; } });
+  }
+  // C3b：小 SVG 折线（无第三方库）+ 基线对账表
+  function svgLine(series, key, label, color, height) {
+    var pts = series.filter(function (r) { return r[key] != null && !isNaN(Number(r[key])); });
+    if (pts.length < 2) return '<div class="sline">' + esc(label) + '：无数据</div>';
+    var w = 560, h = height || 90, pad = 4;
+    var xs = pts.map(function (r) { return Number(r.step); });
+    var ys = pts.map(function (r) { return Number(r[key]); });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    if (y1 === y0) { y1 = y0 + 1; }
+    var path = pts.map(function (r, i) {
+      var x = pad + (w - 2 * pad) * ((Number(r.step) - x0) / (x1 - x0 || 1));
+      var y = h - pad - (h - 2 * pad) * ((Number(r[key]) - y0) / (y1 - y0));
+      return (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+    }).join(' ');
+    return '<div class="chart"><div class="cl">' + esc(label) + ' <span>' + ys[0].toPrecision(5) + ' → ' + ys[ys.length - 1].toPrecision(5) + '（min ' + y0.toPrecision(4) + ' / max ' + y1.toPrecision(4) + '）</span></div>'
+      + '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" width="100%" height="' + h + '"><path d="' + path + '" fill="none" stroke="' + color + '" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg></div>';
+  }
+  function loadMonitors(id) {
+    api('jobs/' + encodeURIComponent(id) + '/monitors').then(function (j) {
+      var box = $('#jd-chart'); if (!box) return;
+      if (!j.ok) { box.innerHTML = '<div class="loading">' + esc(j.error || '无监控数据') + '</div>'; return; }
+      var s = j.series || [];
+      var h = svgLine(s, 'tmax', 'Tmax 流体 (K)', '#7cc4ff')
+        + svgLine(s, 'mon_wafer', 'mon_wafer (K)', '#7fdca4')
+        + svgLine(s, 'mf_in', 'MF_in (kg/s)', '#f0d47a')
+        + svgLine(s, 'mf_out', 'MF_out (kg/s)', '#ff9c9c')
+        + svgLine(s, 'cont', 'cont（来自 monitor_history）', '#c9b8ff');
+      var bl = (j.data && j.data.baseline) || [];
+      if (bl.length) {
+        h += '<div class="tablewrap"><table class="bl"><thead><tr><th>t (s)</th><th>指标</th><th>基线</th><th>本次</th><th>差</th><th>相对差 %</th></tr></thead><tbody>'
+          + bl.map(function (r) {
+            return '<tr><td>' + esc(r.t_s) + '</td><td>' + esc(r.metric) + '</td><td>' + esc(r.baseline) + '</td><td>' + (r.current == null ? '—' : esc(Number(r.current).toFixed(2))) + '</td><td>' + (r.diff == null ? '—' : esc(Number(r.diff).toFixed(2))) + '</td><td>' + (r.relDiffPct == null ? '—' : esc(Number(r.relDiffPct).toFixed(2))) + '</td></tr>'
+          }).join('') + '</tbody></table></div>';
+      }
+      var trn = j.data && j.data.trn;
+      if (trn) h += '<div class="sline">残差（最新 trn）：iter ' + esc(trn.iter) + ' · continuity ' + esc(trn.continuity) + ' · energy ' + esc(trn.energy) + ' · o2 ' + esc(trn.o2) + ' · 异常 div/nan/lim ' + esc(trn.divergence_count) + '/' + esc(trn.nan_count) + '/' + esc(trn.limited_to_count) + '</div>';
+      h += '<div class="sline sm">run 目录：' + esc(j.runDir || '') + ' · 仅展示对账，不改 gates.md</div>';
+      box.innerHTML = h;
+    }).catch(function (e) { var b = $('#jd-chart'); if (b) b.innerHTML = '<div class="fatal">' + esc(e.message) + '</div>'; });
+  }
+  function loadJobLaunchers() {
+    return api('launchers').then(function (j) {
+      JOB_LAUNCHERS = (j.launchers || []).filter(function (l) { return l.queueable !== false; });
+      var sel = $('#j-launcher'); if (sel) sel.innerHTML = JOB_LAUNCHERS.map(function (l) { return '<option value="' + esc(l.id) + '">' + esc(l.id) + ' · ' + esc(l.title || '') + '</option>'; }).join('');
+    }).catch(function () {});
+  }
+  function jobsTick() {
+    post('jobs/tick', {}).then(function (j) {
+      if (j.started && j.started.length) toast('已启动作业：' + j.started.join(', '), 'ok');
+      renderJobs();
+    }).catch(function (e) { toast('推进队列失败：' + e.message, 'bad'); });
+  }
+  function startJobsTimer() {
+    if (JOBS_TIMER) return;
+    JOBS_TIMER = setInterval(function () { if (JOBS.length) jobsTick(); else renderJobs(); }, 10000);
+  }
+  function stopJobsTimer() { if (JOBS_TIMER) { clearInterval(JOBS_TIMER); JOBS_TIMER = null; } }
+
+  // ---------- 刷新 ----------
+  function refresh(fresh) {
+    return api('overview' + (fresh ? '?fresh=1' : '')).then(function (j) {
+      DATA = j.data;
+      showError('');
+      $('#stamp').textContent = '最后刷新 ' + DATA.generatedAt + ' · git 未提交 ' + DATA.git.dirty + ' · 文献 ' + DATA.registry.works + ' 篇';
+      renderKpis(DATA);
+      var sel = $('#r-case');
+      if (sel) sel.innerHTML = DATA.projects.map(function (p) { return '<option value="' + esc(p.case) + '">' + esc(p.case) + '</option>'; }).join('');
+      renderDecisions(); renderDead(); renderList();
+      if (CURRENT) renderDetail();
+      renderRuns();
+      checkEnv();
+      return true;
+    }).catch(function (e) { showError('加载失败：' + e.message); checkEnv(); return false; });
+  }
+
+  // ---------- 事件绑定 ----------
+  // ---------- 主题（浅色 / 深色；localStorage 记忆，默认跟随系统） ----------
+  var THEME_KEY = 'simdesk-theme';
+  function currentTheme() {
+    try { var d = document.documentElement; return (d && d.getAttribute && d.getAttribute('data-theme') === 'light') ? 'light' : 'dark'; } catch (e) { return 'dark'; }
+  }
+  function applyTheme(t) {
+    var v = t === 'light' ? 'light' : 'dark';
+    try { if (document.documentElement && document.documentElement.setAttribute) document.documentElement.setAttribute('data-theme', v); } catch (e) {}
+    var b = $('#theme-btn');
+    if (b) { b.textContent = v === 'light' ? '深色' : '浅色'; b.title = v === 'light' ? '切换到深色模式' : '切换到浅色模式'; }
+  }
+  (function initTheme() {
+    var t = '';
+    try { t = (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_KEY)) || ''; } catch (e) {}
+    if (t !== 'light' && t !== 'dark') {
+      try { t = (typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark'; } catch (e) { t = 'dark'; }
+    }
+    applyTheme(t);
+  })();
+  var themeBtn = $('#theme-btn');
+  if (themeBtn) themeBtn.addEventListener('click', function () {
+    var nx = currentTheme() === 'light' ? 'dark' : 'light';
+    applyTheme(nx);
+    try { localStorage.setItem(THEME_KEY, nx); } catch (e) {}
+    toast(nx === 'light' ? '已切到浅色模式' : '已切到深色模式', '');
+  });
+
+  $('#s-ai').addEventListener('click', function () { if (!CURRENT) { toast('请先从左侧选择一条复现线', 'bad'); return; } loadSuggest(true); });
+  $('#refresh').addEventListener('click', function () { var b = this; b.disabled = true; refresh(true).then(function (ok) { if (ok) toast('已刷新', 'ok'); b.disabled = false; }, function () { b.disabled = false; }); });
+  var SOLVER_TIMER = null;
+  function refreshSolver() {
+    return api('solver').then(function (j) {
+      if (!j || !j.ok || !j.solvers || !DATA) return;
+      DATA.solverSummary = j.solverSummary || DATA.solverSummary;
+      (DATA.projects || []).forEach(function (p) { if (j.solvers[p.case]) p.solver = j.solvers[p.case]; });
+      renderKpis(DATA); renderList(); if (CURRENT) renderDetail();
+    }).catch(function () {});
+  }
+  $('#auto').addEventListener('change', function () {
+    if (this.checked) {
+      TIMER = setInterval(function () { refresh(true); }, 60000);
+      SOLVER_TIMER = setInterval(refreshSolver, 15000);
+      toast('自动刷新已开（求解器 15 秒 / 全量 60 秒）', 'ok');
+    } else {
+      if (TIMER) { clearInterval(TIMER); TIMER = null; }
+      if (SOLVER_TIMER) { clearInterval(SOLVER_TIMER); SOLVER_TIMER = null; }
+      toast('自动刷新已关', '');
+    }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
+    t.addEventListener('click', function () { switchTab(t.getAttribute('data-tab')); });
+  });
+  $('#search-form').addEventListener('submit', function (ev) {
+    ev.preventDefault(); var q = $('#q').value.trim(); if (!q) { $('#q').focus(); return; }
+    renderSearch(q);
+  });
+  $('#run-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var body = { case: $('#r-case').value, title: $('#r-title').value.trim(), status: $('#r-status').value, summary: $('#r-summary').value.trim(), evidence: $('#r-evidence').value.trim() };
+    if (!body.title) { toast('「工作内容」不能为空', 'bad'); $('#r-title').focus(); return; }
+    post('runs', body).then(function (j) {
+      toast('已记：' + j.run.id, 'ok');
+      $('#r-title').value = ''; $('#r-summary').value = ''; $('#r-evidence').value = '';
+      renderRuns();
+    }).catch(function (e) { toast('记录失败：' + e.message, 'bad'); });
+  });
+  var rs = $('#r-sync'); if (rs) rs.addEventListener('click', syncRuns);
+  var jsb = $('#j-submit');
+  if (jsb) jsb.addEventListener('click', function () {
+    var id = $('#j-launcher').value; if (!id) { toast('没有可提交的白名单作业', 'bad'); return; }
+    var l = JOB_LAUNCHERS.filter(function (x) { return x.id === id; })[0] || {};
+    var params = {};
+    if ($('#j-params').value.trim()) { try { params = JSON.parse($('#j-params').value); } catch (e) { toast('参数不是合法 JSON', 'bad'); return; } }
+    post('jobs', { case: l.case, launcherId: id, params: params }).then(function (j) {
+      toast('已提交作业：' + j.job.id, 'ok'); return renderJobs();
+    }).catch(function (e) { toast('提交失败：' + e.message, 'bad'); });
+  });
+  var jtb = $('#j-tick'); if (jtb) jtb.addEventListener('click', jobsTick);
+
+  var bc = $('#brief-close'); if (bc) bc.addEventListener('click', closeBrief);
+  var bai = $('#brief-ai'); if (bai) bai.addEventListener('click', aiBriefGenerate);
+  var bm = $('#brief-modal'); if (bm) bm.addEventListener('click', function (ev) { if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-close') === '1') closeBrief(); });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    var lm = $('#llm-modal'); if (lm && !lm.hidden) { closeLlmSettings(); return; }
+    var m = $('#brief-modal'); if (m && !m.hidden) closeBrief();
+  });
+  // ---------- AI 设置（LLM API） ----------
+  var LLM_LOADED = false, LLM_SEQ = 0;
+  function llmStatusText(l) {
+    if (!l) return '未配置外部 API（仍可用 DSH 默认模型）';
+    if (l.configured) return '已配置：' + l.baseUrl + ' · ' + l.model + (l.apiKeySet ? (l.apiKeyFromEnv ? ' · key 来自环境变量' : ' · key 已设') : ' · 无 key');
+    return '未配置外部 API（仍可用 DSH 默认模型）';
+  }
+  function openLlmSettings() {
+    LLM_LOADED = false;
+    var seq = ++LLM_SEQ;
+    $('#llm-modal').hidden = false;
+    syncModalOpen();
+    $('#llm-status-line').textContent = '读取中…';
+    $('#llm-base').value = ''; $('#llm-model').value = ''; $('#llm-key').value = '';
+    $('#llm-base').placeholder = 'https://api.siliconflow.cn/v1';
+    if ($('#llm-save')) $('#llm-save').disabled = true;
+    api('llm/status').then(function (j) {
+      if (seq !== LLM_SEQ || $('#llm-modal').hidden) return;
+      var l = j.llm || {};
+      LLM_LOADED = true;
+      $('#llm-status-line').textContent = llmStatusText(l);
+      // 掩码 URL（含 ***@）不回填输入框，只放占位符——避免把掩码值写回文件
+      var masked = /\*\*\*@/.test(l.baseUrl || '');
+      $('#llm-base').value = masked ? '' : (l.baseUrl || '');
+      $('#llm-base').placeholder = masked ? ('当前：' + l.baseUrl + '（留空=不修改）') : 'https://api.siliconflow.cn/v1';
+      $('#llm-model').value = l.model || '';
+      if ($('#llm-save')) $('#llm-save').disabled = false;
+    }).catch(function (e) { if (seq !== LLM_SEQ || $('#llm-modal').hidden) return; $('#llm-status-line').textContent = '读取失败：' + e.message + '（保存按钮已禁用）'; });
+  }
+  function closeLlmSettings() { LLM_SEQ++; $('#llm-modal').hidden = true; syncModalOpen(); }
+  var llmBtn = $('#llm-btn'); if (llmBtn) llmBtn.addEventListener('click', openLlmSettings);
+  var llmClose = $('#llm-close'); if (llmClose) llmClose.addEventListener('click', closeLlmSettings);
+  var llmModal = $('#llm-modal'); if (llmModal) llmModal.addEventListener('click', function (ev) { if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-close-llm') === '1') closeLlmSettings(); });
+  var llmSave = $('#llm-save'); if (llmSave) llmSave.addEventListener('click', function () {
+    if (!LLM_LOADED) { toast('还没读到当前状态，请重开弹层', 'bad'); return; }
+    var body = {};
+    var bu = $('#llm-base').value.trim(); if (bu) body.baseUrl = bu;
+    var md = $('#llm-model').value.trim(); if (md) body.model = md;
+    var k = $('#llm-key').value.trim(); if (k) body.apiKey = k;
+    llmSave.disabled = true;
+    post('llm/config', body).then(function (j) {
+      toast('AI 设置已保存', 'ok');
+      $('#llm-key').value = '';
+      $('#llm-status-line').textContent = j.status && j.status.configured ? llmStatusText(j.status) : '已保存，但缺 apiKey/model，尚未生效';
+      LLM_LOADED = true;
+    }).catch(function (e) { toast('保存失败：' + e.message, 'bad'); })
+      .then(function () { llmSave.disabled = false; });
+  });
+  var llmClearKey = $('#llm-clear-key');
+  if (llmClearKey) llmClearKey.addEventListener('click', function () {
+    if (!LLM_LOADED) { toast('还没读到当前状态，请重开弹层', 'bad'); return; }
+    if (typeof confirm !== 'function' || !confirm('清除已保存的 apiKey？（llm.json 里的 key 会删掉）')) return;
+    llmClearKey.disabled = true;
+    post('llm/config', { clearApiKey: true }).then(function (j) {
+      toast('已清除 apiKey', 'ok');
+      $('#llm-key').value = '';
+      $('#llm-status-line').textContent = llmStatusText(j.status);
+    }).catch(function (e) { toast('清除失败：' + e.message, 'bad'); })
+      .then(function () { llmClearKey.disabled = false; });
+  });
+  function caseFromHash() { var m = /[#&]case=([A-Za-z0-9_.-]+)/.exec(location.hash || ''); return m ? m[1] : null; }
+  window.addEventListener('hashchange', function () { var c = caseFromHash(); if (c && DATA) selectProject(c); });
+
+  function checkEnv() {
+    return api('env').then(function (j) {
+      var e = j && j.env;
+      if (e && !e.ok) {
+        var bad = (e.checks || []).filter(function (c) { return !c.ok && !c.optional; });
+        showEnv('环境缺项：' + bad.map(function (c) { return c.label + '（' + c.detail + '）' }).join('；') + '。' + bad.map(function (c) { return c.hint }).filter(Boolean).join('；'));
+      } else showEnv('');
+    }).catch(function (e) { showEnv('环境自检失败（/api/simdesk/env）：' + (e && e.message || e)); });
+  }
+  loadLaunchers();
+  checkEnv();
+  refresh(false).then(function (ok) {
+    if (!ok || !DATA) return;
+    var c = caseFromHash();
+    if (c) selectProject(c); else if (DATA && DATA.projects && DATA.projects.length) selectProject(DATA.projects[0].case);
+  });
+})();
+</script>
+</body>
+</html>

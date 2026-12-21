@@ -1,0 +1,40 @@
+{
+  "projects": [
+    {
+      "case": "DemoCase_A",
+      "paper": "Demo Paper A (2026)",
+      "ref": "demo-2026",
+      "stage": "复现中",
+      "state": "门禁 5/5 通过、预检 4/4；Tmax 812 K 与原文差 1.8%。下一步：做 h/2 网格并重算 G2。",
+      "next": "h/2 网格无关性 + 重算入口流量"
+    },
+    {
+      "case": "DemoCase_B",
+      "paper": "Demo Paper B (2025)",
+      "ref": "demo-2025",
+      "stage": "已结项",
+      "state": "G3 能量守恒差 4.2%（容差 2%），其余通过；已记入已知偏离。",
+      "next": "写交付说明：已知偏离 G3"
+    }
+  ],
+  "decisions": [
+    {
+      "q": "演示决策：是否把 DemoCase_A 的网格加密到 h/2 重算？",
+      "blocks": "DemoCase_A",
+      "options": "加密重算（约 2 小时） / 保持现状",
+      "recommend": "加密重算",
+      "cost": "约 2 小时机时"
+    }
+  ],
+  "dead": [
+    {
+      "what": "演示：换二阶格式重算 G2",
+      "why": "反证失败：换格式后指标不变（该设置没起作用）"
+    },
+    {
+      "what": "演示：按原文 3D 全尺寸建模",
+      "why": "网格量估计 2M+，超出本机算力"
+    }
+  ],
+  "next": []
+}
