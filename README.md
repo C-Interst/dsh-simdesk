@@ -124,6 +124,12 @@ tar -xzf dsh-simdesk-0.3.0.tgz     # 解压出 package/ 目录，即插件目录
 
 没有这些文件时，对应功能在页面上会红条 / 报错（`/api/simdesk/env` 会列出缺项），但插件本身能加载、其余功能可用。
 
+## 技术路线图
+
+![SIM-DESK AI 仿真参谋 技术路线图](docs/技术路线图-SIM-DESK-AI参谋.png)
+
+图 1 · 数据感知 → 确定性监控 → 智能研判 → 报告 / 图谱输出 → 闭环回灌（矢量原图：[docs/技术路线图-SIM-DESK-AI参谋.svg](docs/技术路线图-SIM-DESK-AI参谋.svg)）。
+
 ## 功能清单
 
 - **看板 KPI**：复现线、阶段门禁 0 FAIL、开工预检 0 FAIL、平均完成度、待决策、已排除、求解器运行中。
