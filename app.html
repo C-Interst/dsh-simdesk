@@ -23,6 +23,7 @@
 </header>
 <div class="banner" id="banner" hidden><div class="in" id="banner-text"></div></div>
 <section class="kpis" id="kpis" aria-label="总览指标"></section>
+<section class="ai-global" id="ai-global" aria-label="AI 全局研判"></section>
 <main class="layout">
   <section class="list" id="list" aria-label="复现线"></section>
   <section class="detail" id="detail" aria-label="复现线详情">
@@ -78,6 +79,14 @@
 <div class="modal" id="brief-modal" hidden><div class="modal-bg" data-close="1"></div><div class="modal-box" role="dialog" aria-modal="true">
   <div class="modal-head"><b id="brief-title">决策详情</b><span class="spacer"></span><button class="btn" type="button" id="brief-ai" hidden title="用 DSH 默认模型根据本地证据生成这份分析（约 10–30 秒）">用 AI 生成分析</button><button class="btn" type="button" id="brief-close">关闭</button></div>
   <div class="modal-body" id="brief-body"></div>
+</div></div>
+<div class="modal" id="adv-modal" hidden><div class="modal-bg" data-close-adv="1"></div><div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="adv-title">
+  <div class="modal-head"><b id="adv-title">AI 参谋 · 研判详情</b><span class="spacer"></span><button class="btn" type="button" id="adv-export-md">导出 MD</button><button class="btn" type="button" id="adv-export-docx">导出 Word</button><button class="btn" type="button" id="adv-print">打印/PDF</button><button class="btn" type="button" id="adv-close">关闭</button></div>
+  <div class="modal-body" id="adv-body"></div>
+</div></div>
+<div class="modal" id="adv-map-modal" hidden><div class="modal-bg" data-close-map="1"></div><div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="adv-map-title" style="width:min(1360px,96vw)">
+  <div class="modal-head"><b id="adv-map-title">AI 参谋 · 思维导图</b><span class="spacer"></span><button class="btn" type="button" id="adv-map-svg">导出 SVG</button><button class="btn" type="button" id="adv-map-close">关闭</button></div>
+  <div class="modal-body" id="adv-map-body"></div>
 </div></div>
 <div class="modal" id="llm-modal" hidden><div class="modal-bg" data-close-llm="1"></div><div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="llm-title" style="width:min(560px,100%)">
   <div class="modal-head"><b id="llm-title">AI 设置 · LLM API</b><span class="spacer"></span><button class="btn" type="button" id="llm-close">关闭</button></div>
@@ -423,6 +432,7 @@
       + '<div class="section-title">状态</div><div class="state">' + esc(p.state) + '</div>'
       + '<div class="kv"><span>阶段 <b>' + esc(p.stage || '—') + '</b></span><span>完成度 <b>' + esc(p.completion || '—') + '</b></span><span>证据物 <b>' + esc(ev || '—') + '</b></span><span>门禁表 <b>' + p.gatesRows + ' 行</b></span></div>'
       + '<div class="next"><b>后续安排</b>' + esc(p.next || '—') + '</div>'
+      + '<div class="section-title">AI 参谋</div><div id="adv-block" class="adv"><div class="loading">读取中…</div></div>'
       + '<div class="section-title">门禁与预检结果</div><div id="d-gate-out">' + (GATE_RES[CURRENT] ? renderGateText(GATE_RES[CURRENT]) : '<div class="loading">本页尚未重新运行。点击右上角「重新运行门禁与预检」，或查看下方 gates.md。</div>') + '</div>'
       + '<div class="section-title">门禁表 <span class="chip">gates.md</span></div><div id="d-gates" class="md"><div class="loading">读取中…</div></div>';
     box.innerHTML = html;
@@ -430,6 +440,7 @@
     bindLaunch();
     bindComsol();
     bindFluentState();
+    loadAdvisor(CURRENT);
     api('gates?case=' + encodeURIComponent(CURRENT)).then(function (j) {
       var el = $('#d-gates'); if (!el) return;
       el.innerHTML = j.text ? mdToHtml(j.text) : '<div class="loading">（没有 gates.md）</div>';
@@ -512,8 +523,8 @@
   }
   var BRIEF_CTX = null;
   function syncModalOpen() {
-    var bm = $('#brief-modal'), lm = $('#llm-modal');
-    var any = (bm && !bm.hidden) || (lm && !lm.hidden);
+    var bm = $('#brief-modal'), lm = $('#llm-modal'), am = $('#adv-modal'), mm = $('#adv-map-modal');
+    var any = (bm && !bm.hidden) || (lm && !lm.hidden) || (am && !am.hidden) || (mm && !mm.hidden);
     if (document.body && document.body.classList) document.body.classList.toggle('modal-open', !!any);
   }
   var BRIEF_GEN_SEQ = 0;
@@ -642,6 +653,538 @@
       if (useAi) toast(j.aiError ? 'AI 生成失败：' + j.aiError : 'AI 路线已更新（' + (j.aiRoutes || []).length + ' 条）', j.aiError ? 'bad' : 'ok');
     }).catch(function (e) { if ($('#s-list')) $('#s-list').innerHTML = '<div class="fatal">读取失败：' + esc(e.message) + '</div>'; toast('路线读取失败：' + e.message, 'bad'); });
   }
+
+  // ---------- AI 参谋（任务卡 / 关键变量 / 研判） ----------
+  var ADVISOR = {}, ADV_POLL = null;
+  function advChipCls(st) { return st === 'bad' ? 'bad' : (st === 'warn' ? 'warn' : (st === 'ok' ? 'ok' : '')); }
+  function advFmtVal(v) {
+    if (v === null || v === undefined) return '—';
+    if (typeof v === 'number') { var a = Math.abs(v); if (a !== 0 && (a < 1e-3 || a >= 1e6)) return v.toExponential(2); return String(Number(v.toPrecision(4))); }
+    return String(v);
+  }
+  function advChipsHtml(watch, max) {
+    var vars = (watch && watch.variables) || [];
+    var rank = { bad: 0, warn: 1, missing: 2, stale: 2, ok: 3, static: 4 };
+    var sorted = vars.slice().sort(function (a, b) { var ra = rank[a.status] == null ? 9 : rank[a.status], rb = rank[b.status] == null ? 9 : rank[b.status]; return ra - rb; });
+    return sorted.slice(0, max || 6).map(function (v) {
+      return '<span class="chip adv-chip ' + advChipCls(v.status) + '" title="' + esc(String(v.kind || '') + ' · ' + String(v.status || '') + ' · ' + String(v.sourceResolved || '')) + '">' + esc(v.name) + ' <b>' + esc(advFmtVal(v.value)) + (v.unit ? ' ' + esc(v.unit) : '') + '</b></span>';
+    }).join('');
+  }
+  function renderAdvisorBlock() {
+    var box = $('#adv-block'); if (!box) return;
+    var s = ADVISOR[CURRENT];
+    if (!s) { box.innerHTML = '<div class="loading">读取中…</div>'; return; }
+    if (s.ok === false) { box.innerHTML = '<div class="fatal">' + esc(s.error || '读取失败') + '</div>'; return; }
+    var h = '';
+    if (s.busy) h += '<div class="adv-meta">AI 参谋运行中（' + esc(s.busy.kind) + '）… 约 1–4 分钟，完成后自动刷新。</div>';
+    if (s.task) h += '<div class="adv-goal"><span class="chip">' + esc(s.task.kind || 'task') + '</span> ' + esc(s.task.goal || '') + '</div>';
+    else h += '<div class="adv-goal">尚未生成任务卡与关键变量表。</div>';
+    if (s.watch && s.watch.variables && s.watch.variables.length) h += '<div class="adv-chips">' + advChipsHtml(s.watch, 6) + '</div>';
+    var a = s.advice;
+    if (a) {
+      var st = a.status || 'pending';
+      h += '<div class="adv-verdict"><span class="chip ' + (st === 'accepted' ? 'ok' : (st === 'rejected' ? 'bad' : '')) + '">' + esc(st) + '</span> ' + esc((a.verdict && a.verdict.summary) || '') + '</div>';
+      h += '<div class="adv-meta">研判于 ' + esc(String(a.at || '').replace('T', ' ').slice(0, 19)) + ' · 置信度 ' + esc((a.verdict && a.verdict.confidence) || '—') + ' · 发现 ' + ((a.findings || []).length) + ' 条 · 建议 ' + ((a.recommendations || []).length) + ' 条' + (s.stale ? ' · <span class="adv-stale">已过期（看板状态已变）</span>' : '') + '</div>';
+    } else h += '<div class="adv-meta">尚无研判。</div>';
+    h += '<div class="adv-acts">'
+      + '<button class="btn" type="button" data-adv="task"' + (s.busy ? ' disabled' : '') + '>' + (s.task ? '重建任务卡/变量' : '生成任务卡与变量') + '</button>'
+      + '<button class="btn primary" type="button" data-adv="analyze"' + (s.busy ? ' disabled' : '') + '>研判</button>'
+      + ((s.task || a) ? '<button class="btn" type="button" data-adv="detail">详情 / 历史</button>' : '')
+      + (s.mindmap ? '<button class="btn" type="button" data-adv="mindmap">思维导图</button>' : '')
+      + '</div>';
+    box.innerHTML = h;
+    Array.prototype.forEach.call(box.querySelectorAll('[data-adv]'), function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-adv');
+        if (act === 'detail') { openAdvDetail(); return; }
+        if (act === 'mindmap') { openAdvMindmap(); return; }
+        advRun(CURRENT, act);
+      });
+    });
+  }
+  function loadAdvisor(kase) {
+    if (!kase) return;
+    api('advisor/state?case=' + encodeURIComponent(kase)).then(function (j) {
+      ADVISOR[kase] = j;
+      if (CURRENT === kase) renderAdvisorBlock();
+      if (j && j.busy) scheduleAdvPoll(kase);
+    }).catch(function (e) { ADVISOR[kase] = { ok: false, error: '读取失败：' + (e && e.message || e) }; if (CURRENT === kase) renderAdvisorBlock(); });
+  }
+  function scheduleAdvPoll(kase) {
+    if (ADV_POLL) { clearTimeout(ADV_POLL); ADV_POLL = null; }
+    var t0 = Date.now();
+    function tick() {
+      api('advisor/state?case=' + encodeURIComponent(kase)).then(function (j) {
+        ADVISOR[kase] = j;
+        if (CURRENT === kase) renderAdvisorBlock();
+        if (j && j.busy && Date.now() - t0 < 320000) { ADV_POLL = setTimeout(tick, 2500); }
+        else { ADV_POLL = null; if (CURRENT === kase) toast('AI 参谋已结束：' + (j && j.advice ? '已生成研判' : (j && j.task ? '任务卡已更新' : '已结束')), 'ok'); }
+      }).catch(function () { if (Date.now() - t0 < 320000) ADV_POLL = setTimeout(tick, 3000); });
+    }
+    ADV_POLL = setTimeout(tick, 1500);
+  }
+  function advRun(kase, kind) {
+    if (!kase) return;
+    post('advisor/run', { case: kase, kind: kind }).then(function (j) {
+      toast(kind === 'task' ? '已启动任务卡与变量表生成（约 1–2 分钟）' : '已启动研判（约 1–4 分钟）', 'ok');
+      ADVISOR[kase] = ADVISOR[kase] || { ok: true };
+      ADVISOR[kase].busy = { kind: kind };
+      if (CURRENT === kase) renderAdvisorBlock();
+      scheduleAdvPoll(kase);
+    }).catch(function (e) { toast('启动失败：' + e.message, 'bad'); });
+  }
+  function advList(items, fmt) { if (!items || !items.length) return '<div class="loading">无</div>'; return '<ul class="adv-ul">' + items.map(function (x) { return '<li>' + fmt(x) + '</li>'; }).join('') + '</ul>'; }
+  function openAdvDetail() {
+    var s = ADVISOR[CURRENT];
+    if (!s || s.ok === false) { toast('还没有可显示的 AI 参谋状态', 'bad'); return; }
+    var h = '';
+    var a = s.advice;
+    if (a) {
+      h += '<div class="adv-hero"><div class="bf-h">研判 · ' + esc(String(a.at || '').replace('T', ' ').slice(0, 19)) + (s.stale ? '（已过期）' : '') + '</div>';
+      h += '<div class="sline"><b>结论</b> ' + esc((a.verdict && a.verdict.summary) || '') + ' <span class="sm">（置信度 ' + esc((a.verdict && a.verdict.confidence) || '—') + '）</span></div>';
+      if (a.executiveSummary && a.executiveSummary.length) {
+        h += '<div class="adv-exec"><div class="bf-h">执行摘要</div><ol class="adv-exec-ul">' + a.executiveSummary.map(function (x, i) { return '<li' + (i === 0 ? ' class="lead"' : '') + '>' + esc(x) + '</li>'; }).join('') + '</ol></div>';
+      }
+      if (a.keyMetrics && a.keyMetrics.length) {
+        h += '<div class="adv-km-row">' + a.keyMetrics.map(function (k) {
+          return '<div class="adv-km st-' + esc(k.status || 'unknown') + '"><div class="km-name">' + esc(k.name) + '</div><div class="km-val">' + esc(k.value) + (k.unit ? ' <span class="km-unit">' + esc(k.unit) + '</span>' : '') + '</div><div class="km-tgt">目标 ' + esc(k.target || '—') + '</div></div>';
+        }).join('') + '</div>';
+      }
+      h += '</div>';
+    }
+    if (s.task) {
+      var t = s.task;
+      h += '<div class="bf-h">任务卡</div><div class="sline"><b>' + esc(t.kind || '') + '</b> · ' + esc(t.goal || '') + '</div>';
+      if (t.doneCriteria && t.doneCriteria.length) h += '<div class="bf-h">完成判据</div>' + advList(t.doneCriteria, function (d) { return esc(d.text || '') + (d.source ? ' <span class="sm">[' + esc(d.source) + ']</span>' : ''); });
+      if (t.physics) {
+        var ph = t.physics;
+        var parts = [];
+        if (ph.models && ph.models.length) parts.push('模型：' + ph.models.join('；'));
+        if (ph.assumptions && ph.assumptions.length) parts.push('假设：' + ph.assumptions.join('；'));
+        if (ph.mechanisms && ph.mechanisms.length) parts.push('机理：' + ph.mechanisms.join('；'));
+        if (parts.length) h += '<div class="bf-h">物理</div><div class="sline">' + esc(parts.join(' ｜ ')) + '</div>';
+      }
+      if (t.constraints && t.constraints.length) h += '<div class="bf-h">约束</div>' + advList(t.constraints, function (x) { return esc(x); });
+      if (t.knownIssues && t.knownIssues.length) h += '<div class="bf-h">已知问题</div>' + advList(t.knownIssues, function (k) { return '<span class="chip ' + (k.severity === 'high' ? 'bad' : (k.severity === 'medium' ? 'warn' : '')) + '">' + esc(k.severity || '') + '</span> ' + esc(k.what || '') + (k.evidence ? ' <span class="sm">[' + esc(k.evidence) + ']</span>' : ''); });
+      if (t.citations && t.citations.length) h += '<div class="bf-h">引用</div><div class="ev">' + t.citations.map(esc).join('<br>') + '</div>';
+    }
+    if (s.watch && s.watch.variables && s.watch.variables.length) {
+      h += '<div class="bf-h">关键变量表</div><table class="adv-tbl"><thead><tr><th>变量</th><th>值</th><th>状态</th><th>判据</th><th>来源</th></tr></thead><tbody>';
+      s.watch.variables.forEach(function (v) {
+        h += '<tr><td>' + esc(v.name) + '<div class="sm">' + esc(v.kind || '') + (v.why ? ' · ' + esc(v.why) : '') + '</div></td><td>' + esc(advFmtVal(v.value)) + (v.unit ? ' ' + esc(v.unit) : '') + '</td><td><span class="chip ' + advChipCls(v.status) + '">' + esc(v.status || '') + '</span></td><td>' + esc(v.threshold ? JSON.stringify(v.threshold) : '—') + '</td><td class="sm">' + esc((v.source && v.source.type || '') + ':' + (v.source && v.source.locator || '')) + '</td></tr>';
+      });
+      h += '</tbody></table>';
+    }
+    if (a) {
+      h += '<div class="bf-h">证据与细节' + (s.stale ? ' · 已过期' : '') + '</div>';
+      var _cites = (a.citations || []).slice();
+      (a.findings || []).forEach(function (f) { (f.citations || []).forEach(function (c) { _cites.push(c); }); });
+      (a.observations || []).forEach(function (o) { if (o.source) _cites.push(o.source); });
+      var _src = {};
+      _cites.forEach(function (c) { var k = String(c || '').split(/[:；(]/)[0].trim(); if (k) _src[k] = 1; });
+      h += '<div class="adv-meta">研判于 ' + esc(String(a.at || '').replace('T', ' ').slice(0, 19)) + ' · 置信度 ' + esc((a.verdict && a.verdict.confidence) || '—') + ' · 引用来源 ' + Object.keys(_src).length + ' 个 · 发现 ' + ((a.findings || []).length) + ' 条 · 建议 ' + ((a.recommendations || []).length) + ' 条' + (a.trigger ? ' · 触发 ' + esc(a.trigger) : '') + (s.stale ? '（已过期）' : '') + '</div>';
+      if (a.sinceLast && a.sinceLast.length) h += '<div class="adv-since"><div class="bf-h">与上次研判相比</div>' + advList(a.sinceLast, function (x) { return esc(x); }) + '</div>';
+      if (a.observations && a.observations.length) h += '<div class="bf-h">观察</div>' + advList(a.observations, function (o) { return esc(o.text || '') + (o.source ? ' <span class="sm">[' + esc(o.source) + ']</span>' : ''); });
+      if (a.inferences && a.inferences.length) h += '<div class="bf-h">推断</div>' + advList(a.inferences, function (o) { return esc(o.text || '') + (o.confidence ? ' <span class="sm">（' + esc(o.confidence) + '）</span>' : '') + (o.basis ? ' <span class="sm">依据：' + esc(o.basis) + '</span>' : ''); });
+      if (a.findings && a.findings.length) {
+        h += '<div class="bf-h">发现（' + a.findings.length + '）</div>';
+        a.findings.forEach(function (f) {
+          h += '<div class="adv-finding sev-' + esc(f.severity || 'minor') + '"><div><span class="chip">' + esc(f.severity || '') + '</span> <b>' + esc(f.id) + ' ' + esc(f.title || '') + '</b> <span class="sm">置信度 ' + esc(f.confidence || '—') + '</span></div>'
+            + (f.observation ? '<div class="sline sm"><b>观察</b> ' + esc(f.observation) + '</div>' : '')
+            + (f.criterion ? '<div class="sline sm"><b>判据</b> ' + esc(f.criterion) + '</div>' : '')
+            + (f.assessment ? '<div class="sline sm"><b>评估</b> ' + esc(f.assessment) + '</div>' : '')
+            + ((f.citations && f.citations.length) ? '<div class="sline sm"><b>引用</b> ' + f.citations.map(esc).join(' ; ') + '</div>' : '')
+            + '</div>';
+        });
+      }
+      if (a.recommendations && a.recommendations.length) {
+        h += '<div class="bf-h">建议（' + a.recommendations.length + '）</div>';
+        a.recommendations.forEach(function (r) {
+          h += '<div class="adv-rec"><div><span class="chip ' + (r.priority === 'P0' ? 'warn' : '') + '">' + esc(r.priority || '') + '</span> <b>' + esc(r.id) + '</b> ' + esc(r.action || '') + '</div>'
+            + (r.expected ? '<div class="sline sm"><b>预期</b> ' + esc(r.expected) + '</div>' : '')
+            + (r.acceptance ? '<div class="sline sm"><b>验证判据</b> ' + esc(r.acceptance) + '</div>' : '')
+            + (r.stopCondition ? '<div class="sline sm"><b>停止条件</b> ' + esc(r.stopCondition) + '</div>' : '')
+            + '</div>';
+        });
+      }
+      var hasUpd = (a.watchUpdates && a.watchUpdates.length) || a.taskUpdates;
+      if (hasUpd && !(a.applied && (a.applied.watch || a.applied.task))) {
+        h += '<div class="bf-h">AI 建议的修订（待确认）</div>';
+        if (a.watchUpdates && a.watchUpdates.length) h += '<div class="sline sm"><b>变量表</b> ' + a.watchUpdates.map(function (u) { return esc(u.name || u.id) + '（' + esc((u.source && u.source.type) || '') + ':' + esc((u.source && u.source.locator) || '') + '）'; }).join('；') + '</div>';
+        if (a.taskUpdates) h += '<div class="sline sm"><b>任务卡</b> ' + esc(JSON.stringify(a.taskUpdates).slice(0, 260)) + '</div>';
+        h += '<div class="adv-acts"><button class="btn" type="button" data-adv-apply="all" data-adv-id="' + esc(a.id) + '">应用 AI 修订</button></div>';
+      } else if (a.applied && (a.applied.watch || a.applied.task)) {
+        h += '<div class="sline sm">AI 修订已应用：' + esc(JSON.stringify(a.applied)) + '</div>';
+      }
+      h += '<div class="adv-acts"><button class="btn" type="button" data-adv-redteam="' + esc(a.id) + '"' + (s.busy ? ' disabled' : '') + '>' + (a.redteam ? '重新红队复核' : '红队复核') + '</button></div>';
+      if (a.redteam) {
+        var rt = a.redteam;
+        h += '<div class="bf-h">红队复核 <span class="chip ' + (rt.verdict === 'ok' ? 'ok' : (rt.verdict === 'revise' ? 'bad' : 'warn')) + '">' + esc(rt.verdict || '') + '</span> <span class="sm">' + esc(String(rt.at || '').replace('T', ' ').slice(0, 19)) + '</span></div>';
+        h += '<div class="sline sm">' + esc(rt.summary || '') + '</div>';
+        if (rt.checks && rt.checks.length) h += '<ul class="adv-ul">' + rt.checks.map(function (c) { return '<li><span class="chip ' + (c.status === 'pass' ? 'ok' : (c.status === 'fail' ? 'bad' : 'warn')) + '">' + esc(c.status || '') + '</span> ' + esc(c.item || '') + (c.note ? ' <span class="sm">— ' + esc(c.note) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
+        if (rt.issues && rt.issues.length) h += '<div class="sline sm"><b>问题</b> ' + rt.issues.map(esc).join('；') + '</div>';
+      }
+      if (a.followups && a.followups.length) {
+        h += '<div class="bf-h">追问（' + a.followups.length + '）</div>';
+        a.followups.forEach(function (f) { h += '<div class="adv-fu"><div class="sline sm"><b>问</b> ' + esc(f.q) + '</div><div class="sline">' + esc(f.a) + '</div></div>'; });
+      }
+      if (a.suggestedQuestions && a.suggestedQuestions.length) h += '<div class="adv-sq"><span class="sm">可继续追问：</span>' + a.suggestedQuestions.map(function (q) { return '<button class="chip adv-sq-item" type="button" data-adv-sq="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div>';
+      h += '<div class="adv-ask"><input id="adv-q" placeholder="对这份研判追问（≤1000 字）" autocomplete="off"><button class="btn" type="button" data-adv-ask="' + esc(a.id) + '"' + (s.busy ? ' disabled' : '') + '>发送</button></div>';
+      if (a.limitations && a.limitations.length) h += '<div class="bf-h">局限 / 证据不足</div>' + advList(a.limitations, function (x) { return esc(x); });
+      if (a.citations && a.citations.length) h += '<div class="bf-h">引用</div><div class="ev">' + a.citations.map(esc).join('<br>') + '</div>';
+      if (a.quality && a.quality.issues && a.quality.issues.length) h += '<div class="sline sm"><b>质量检查</b> ' + a.quality.issues.map(esc).join('；') + '</div>';
+      h += '<div class="adv-acts">'
+        + '<button class="btn" type="button" data-adv-fb="accepted" data-adv-id="' + esc(a.id) + '"' + (a.status === 'accepted' ? ' disabled' : '') + '>采纳</button>'
+        + '<button class="btn" type="button" data-adv-fb="rejected" data-adv-id="' + esc(a.id) + '"' + (a.status === 'rejected' ? ' disabled' : '') + '>否决</button>'
+        + '<span class="sm">当前状态：' + esc(a.status || 'pending') + '</span></div>';
+    }
+    if (s.adviceHistory && s.adviceHistory.length) {
+      h += '<div class="bf-h">历史研判</div>' + advList(s.adviceHistory, function (x) { return esc(String(x.at || '').replace('T', ' ').slice(0, 19)) + ' <span class="chip">' + esc(x.status || '') + '</span> ' + esc(String(x.verdict || '').slice(0, 140)); });
+    }
+    if (s.runs && s.runs.length) {
+      h += '<div class="bf-h">运行记录</div>' + advList(s.runs.slice(0, 6), function (r) { return esc(String(r.startedAt || '').replace('T', ' ').slice(0, 19)) + ' · ' + esc(r.kind || '') + ' · ' + esc(r.status || '') + (r.mode ? ' · ' + esc(r.mode) : '') + (r.durationMs ? ' · ' + Math.round(r.durationMs / 1000) + ' s' : '') + (r.error ? ' · <span class="adv-stale">' + esc(String(r.error).slice(0, 120)) + '</span>' : ''); });
+    }
+    var figs = s.figures || {};
+    var figKeys = Object.keys(figs);
+    if (figKeys.length) {
+      var figNames = { variables: '关键变量区间图', residuals: '残差历史', monitors: '监测量历史', credibility: '可信度矩阵' };
+      h += '<div class="bf-h">态势图</div>';
+      figKeys.forEach(function (k) {
+        h += '<div class="adv-fig" data-fig="' + esc(k) + '"><div class="adv-fig-h"><b>' + esc(figNames[k] || k) + '</b><span class="spacer"></span><button class="btn" type="button" data-adv-svg="' + esc(k) + '">导出 SVG</button></div>' + figs[k] + '</div>';
+      });
+    }
+    if (!h) h = '<div class="loading">暂无内容：先点「生成任务卡与变量」。</div>';
+    $('#adv-body').innerHTML = h;
+    $('#adv-modal').hidden = false;
+    syncModalOpen();
+    Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-fb]'), function (b) {
+      b.addEventListener('click', function () {
+        var verdict = b.getAttribute('data-adv-fb'), id = b.getAttribute('data-adv-id');
+        post('advisor/feedback', { case: CURRENT, adviceId: id, verdict: verdict, note: '' }).then(function () {
+          toast('已记录：' + verdict, 'ok');
+          api('advisor/state?case=' + encodeURIComponent(CURRENT)).then(function (j) { ADVISOR[CURRENT] = j; renderAdvisorBlock(); openAdvDetail(); }).catch(function () {});
+        }).catch(function (e) { toast('记录失败：' + e.message, 'bad'); });
+      });
+    });
+    Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-sq]'), function (b) {
+      b.addEventListener('click', function () {
+        var inp = $('#adv-q'); if (inp) inp.value = b.getAttribute('data-adv-sq');
+        var ask = $('#adv-body [data-adv-ask]'); if (ask && !ask.disabled) ask.click();
+      });
+    });
+    Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-apply]'), function (b) {
+      b.addEventListener('click', function () {
+        post('advisor/apply', { case: CURRENT, adviceId: b.getAttribute('data-adv-id'), part: 'all' }).then(function () {
+          toast('已应用 AI 修订', 'ok');
+          api('advisor/state?case=' + encodeURIComponent(CURRENT)).then(function (j) { ADVISOR[CURRENT] = j; renderAdvisorBlock(); openAdvDetail(); }).catch(function () {});
+        }).catch(function (e) { toast('应用失败：' + e.message, 'bad'); });
+      });
+    });
+    Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-redteam]'), function (b) {
+      b.addEventListener('click', function () {
+        post('advisor/redteam', { case: CURRENT, adviceId: b.getAttribute('data-adv-redteam') }).then(function () {
+          toast('已启动红队复核（约 1–2 分钟）', 'ok'); b.disabled = true; advPollModal();
+        }).catch(function (e) { toast('启动失败：' + e.message, 'bad'); });
+      });
+    });
+    Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-ask]'), function (b) {
+      b.addEventListener('click', function () {
+        var q = $('#adv-q') ? $('#adv-q').value.trim() : '';
+        if (!q) { toast('请输入追问内容', 'bad'); return; }
+        post('advisor/ask', { case: CURRENT, adviceId: b.getAttribute('data-adv-ask'), question: q }).then(function () {
+          toast('已发送追问（约 30–90 秒）', 'ok'); b.disabled = true; advPollModal();
+        }).catch(function (e) { toast('发送失败：' + e.message, 'bad'); });
+      });
+    });
+    Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-svg]'), function (b) {
+      b.addEventListener('click', function () {
+        var fig = b.getAttribute('data-adv-svg');
+        var host = b.closest ? b.closest('.adv-fig') : null;
+        var svg = host ? host.querySelector('svg') : null;
+        if (!svg) return;
+        var xml = '<?xml version="1.0" encoding="UTF-8"?>' + svg.outerHTML;
+        var blob = new Blob([xml], { type: 'image/svg+xml' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url; a.download = (CURRENT || 'figure') + '-' + fig + '.svg'; a.click();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      });
+    });
+  }
+  function advMarkdown(s) {
+    var a = s && s.advice; if (!a) return '';
+    var L = [];
+    L.push('# AI 参谋 · 研判报告 · ' + s.case);
+    L.push('');
+    L.push('- 生成时间：' + String(a.at || '').replace('T', ' ').slice(0, 19));
+    L.push('- 置信度：' + ((a.verdict && a.verdict.confidence) || '—'));
+    L.push('- 触发：' + (a.trigger || 'manual') + ' · 运行：' + (a.runId || ''));
+    if (s.task && s.task.goal) L.push('- 任务：' + s.task.goal);
+    L.push('');
+    L.push('## 总体结论');
+    L.push((a.verdict && a.verdict.summary) || '');
+    L.push('');
+    if (a.executiveSummary && a.executiveSummary.length) { L.push('## 执行摘要'); a.executiveSummary.forEach(function (x, i) { L.push((i + 1) + '. ' + x); }); L.push(''); }
+    if (a.sinceLast && a.sinceLast.length) { L.push('## 与上次研判相比'); a.sinceLast.forEach(function (x) { L.push('- ' + x); }); L.push(''); }
+    if (a.keyMetrics && a.keyMetrics.length) {
+      L.push('## 关键数字'); L.push('| 指标 | 值 | 目标/判据 | 状态 | 说明 |'); L.push('|---|---|---|---|---|');
+      a.keyMetrics.forEach(function (k) { L.push('| ' + [k.name, k.value + (k.unit ? ' ' + k.unit : ''), k.target || '—', k.status || '', k.note || ''].join(' | ') + ' |'); });
+      L.push('');
+    }
+    if (a.findings && a.findings.length) {
+      L.push('## 关键发现');
+      a.findings.forEach(function (f) {
+        L.push('### ' + f.id + ' [' + (f.layer || '') + ' · ' + f.severity + '] ' + f.title);
+        L.push('- 观察：' + (f.observation || ''));
+        L.push('- 判据：' + (f.criterion || ''));
+        L.push('- 评估：' + (f.assessment || ''));
+        L.push('- 置信度：' + (f.confidence || ''));
+        if (f.citations && f.citations.length) L.push('- 引用：' + f.citations.join('；'));
+        L.push('');
+      });
+    }
+    if (a.recommendations && a.recommendations.length) {
+      L.push('## 建议');
+      a.recommendations.forEach(function (r) {
+        L.push('### ' + r.id + ' [' + r.priority + '] ' + r.action);
+        L.push('- 预期：' + (r.expected || ''));
+        L.push('- 验证判据：' + (r.acceptance || ''));
+        L.push('- 停止/翻转条件：' + (r.stopCondition || ''));
+        if (r.citations && r.citations.length) L.push('- 引用：' + r.citations.join('；'));
+        L.push('');
+      });
+    }
+    if (a.observations && a.observations.length) { L.push('## 观察'); a.observations.forEach(function (o) { L.push('- ' + (o.text || '') + (o.source ? '（' + o.source + '）' : '')); }); L.push(''); }
+    if (a.inferences && a.inferences.length) { L.push('## 推断'); a.inferences.forEach(function (o) { L.push('- ' + (o.text || '') + '（' + (o.confidence || '') + '；依据：' + (o.basis || '') + '）'); }); L.push(''); }
+    if (a.limitations && a.limitations.length) { L.push('## 局限 / 证据不足'); a.limitations.forEach(function (x) { L.push('- ' + x); }); L.push(''); }
+    if (a.redteam) { L.push('## 红队复核'); L.push('- 结论：' + (a.redteam.verdict || '') + ' — ' + (a.redteam.summary || '')); (a.redteam.issues || []).forEach(function (x) { L.push('- 问题：' + x); }); L.push(''); }
+    if (a.followups && a.followups.length) { L.push('## 追问'); a.followups.forEach(function (f) { L.push('**问**：' + f.q); L.push(''); L.push('**答**：' + f.a); L.push(''); }); }
+    if (a.suggestedQuestions && a.suggestedQuestions.length) { L.push('## 可继续追问'); a.suggestedQuestions.forEach(function (q) { L.push('- ' + q); }); L.push(''); }
+    if (a.citations && a.citations.length) { L.push('## 引用'); a.citations.forEach(function (c) { L.push('- ' + c); }); L.push(''); }
+    return L.join(String.fromCharCode(10));
+  }
+  // ---------- 报告导出：块模型 + Word (.docx) + 打印/PDF ----------
+  function advBlocks(s) {
+    var a = s && s.advice; if (!a) return [];
+    var B = [];
+    B.push({ k: 'title', t: 'AI 参谋 · 研判报告 · ' + s.case });
+    B.push({ k: 'p', t: '生成时间：' + String(a.at || '').replace('T', ' ').slice(0, 19) + ' ｜ 置信度：' + ((a.verdict && a.verdict.confidence) || '—') + ' ｜ 触发：' + (a.trigger || 'manual') });
+    if (s.task && s.task.goal) B.push({ k: 'p', t: '任务：' + s.task.goal });
+    B.push({ k: 'h2', t: '总体结论' });
+    B.push({ k: 'p', t: (a.verdict && a.verdict.summary) || '' });
+    if (a.executiveSummary && a.executiveSummary.length) { B.push({ k: 'h2', t: '执行摘要' }); a.executiveSummary.forEach(function (x, i) { B.push({ k: 'li', t: (i + 1) + '. ' + x }); }); }
+    if (a.sinceLast && a.sinceLast.length) { B.push({ k: 'h2', t: '与上次研判相比' }); a.sinceLast.forEach(function (x) { B.push({ k: 'li', t: x }); }); }
+    if (a.keyMetrics && a.keyMetrics.length) { B.push({ k: 'h2', t: '关键数字' }); a.keyMetrics.forEach(function (k) { B.push({ k: 'li', t: k.name + '：' + k.value + (k.unit ? ' ' + k.unit : '') + '（目标 ' + (k.target || '—') + '；状态 ' + (k.status || 'unknown') + '）' }); }); }
+    if (a.findings && a.findings.length) {
+      B.push({ k: 'h2', t: '关键发现（' + a.findings.length + '）' });
+      a.findings.forEach(function (f) {
+        B.push({ k: 'h3', t: f.id + ' [' + (f.layer || '—') + ' · ' + f.severity + '] ' + (f.title || '') + '（置信度 ' + (f.confidence || '—') + '）' });
+        if (f.observation) B.push({ k: 'li', t: '观察：' + f.observation });
+        if (f.criterion) B.push({ k: 'li', t: '判据：' + f.criterion });
+        if (f.assessment) B.push({ k: 'li', t: '评估：' + f.assessment });
+        if (f.citations && f.citations.length) B.push({ k: 'li', t: '引用：' + f.citations.join('；') });
+      });
+    }
+    if (a.recommendations && a.recommendations.length) {
+      B.push({ k: 'h2', t: '建议（' + a.recommendations.length + '）' });
+      a.recommendations.forEach(function (r) {
+        B.push({ k: 'h3', t: r.id + ' [' + r.priority + '] ' + r.action });
+        if (r.expected) B.push({ k: 'li', t: '预期：' + r.expected });
+        if (r.acceptance) B.push({ k: 'li', t: '验证判据：' + r.acceptance });
+        if (r.stopCondition) B.push({ k: 'li', t: '停止/翻转条件：' + r.stopCondition });
+        if (r.citations && r.citations.length) B.push({ k: 'li', t: '引用：' + r.citations.join('；') });
+      });
+    }
+    if (a.observations && a.observations.length) { B.push({ k: 'h2', t: '观察' }); a.observations.forEach(function (o) { B.push({ k: 'li', t: (o.text || '') + (o.source ? '（' + o.source + '）' : '') }); }); }
+    if (a.inferences && a.inferences.length) { B.push({ k: 'h2', t: '推断' }); a.inferences.forEach(function (o) { B.push({ k: 'li', t: (o.text || '') + '（' + (o.confidence || '') + '；依据：' + (o.basis || '') + '）' }); }); }
+    if (a.limitations && a.limitations.length) { B.push({ k: 'h2', t: '局限 / 证据不足' }); a.limitations.forEach(function (x) { B.push({ k: 'li', t: x }); }); }
+    if (a.redteam) { B.push({ k: 'h2', t: '红队复核（' + (a.redteam.verdict || '') + '）' }); if (a.redteam.summary) B.push({ k: 'p', t: a.redteam.summary }); (a.redteam.issues || []).forEach(function (x) { B.push({ k: 'li', t: '问题：' + x }); }); }
+    if (a.followups && a.followups.length) { B.push({ k: 'h2', t: '追问' }); a.followups.forEach(function (f) { B.push({ k: 'p', t: '问：' + f.q }); B.push({ k: 'p', t: '答：' + f.a }); }); }
+    if (a.suggestedQuestions && a.suggestedQuestions.length) { B.push({ k: 'h2', t: '可继续追问' }); a.suggestedQuestions.forEach(function (q) { B.push({ k: 'li', t: q }); }); }
+    if (a.citations && a.citations.length) { B.push({ k: 'h2', t: '引用' }); a.citations.forEach(function (c) { B.push({ k: 'li', t: c }); }); }
+    return B;
+  }
+  var ADV_CRC = null;
+  function advCrc32(u8) {
+    if (!ADV_CRC) { ADV_CRC = []; for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); ADV_CRC[n] = c >>> 0; } }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < u8.length; i++) crc = ADV_CRC[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function advUtf8(str) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(String(str));
+    var e = unescape(encodeURIComponent(String(str))); var a = new Uint8Array(e.length);
+    for (var i = 0; i < e.length; i++) a[i] = e.charCodeAt(i);
+    return a;
+  }
+  function advZipStore(entries) {
+    var chunks = [], central = [], offset = 0;
+    entries.forEach(function (e) {
+      var name = advUtf8(e.name), data = e.data, crc = advCrc32(data), size = data.length;
+      var lh = new Uint8Array(30 + name.length), lv = new DataView(lh.buffer);
+      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(8, 0, true); lv.setUint16(10, 0, true); lv.setUint16(12, 0, true);
+      lv.setUint32(14, crc, true); lv.setUint32(18, size, true); lv.setUint32(22, size, true); lv.setUint16(26, name.length, true); lv.setUint16(28, 0, true);
+      lh.set(name, 30);
+      chunks.push(lh, data);
+      var ch = new Uint8Array(46 + name.length), cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true); cv.setUint16(12, 0, true); cv.setUint16(14, 0, true);
+      cv.setUint32(16, crc, true); cv.setUint32(20, size, true); cv.setUint32(24, size, true); cv.setUint16(28, name.length, true); cv.setUint16(30, 0, true); cv.setUint16(32, 0, true); cv.setUint16(34, 0, true); cv.setUint16(36, 0, true); cv.setUint32(38, 0, true); cv.setUint32(42, offset, true);
+      ch.set(name, 46);
+      central.push(ch);
+      offset += lh.length + size;
+    });
+    var csize = 0; central.forEach(function (c) { csize += c.length; });
+    var eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(4, 0, true); ev.setUint16(6, 0, true); ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true); ev.setUint32(12, csize, true); ev.setUint32(16, offset, true); ev.setUint16(20, 0, true);
+    var parts = chunks.concat(central, [eocd]), total = 0;
+    parts.forEach(function (p) { total += p.length; });
+    var out = new Uint8Array(total), pos = 0;
+    parts.forEach(function (p) { out.set(p, pos); pos += p.length; });
+    return out;
+  }
+  function advXmlEsc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]; }); }
+  function advDocxBytes(s) {
+    var blocks = advBlocks(s), NL = String.fromCharCode(10);
+    function para(b) {
+      var sz = b.k === 'title' ? 36 : (b.k === 'h2' ? 28 : (b.k === 'h3' ? 22 : 21));
+      var bold = (b.k === 'title' || b.k === 'h2' || b.k === 'h3') ? '<w:b/>' : '';
+      var before = (b.k === 'title' || b.k === 'h2' || b.k === 'h3') ? 200 : 40;
+      var txt = (b.k === 'h3' ? '▍ ' : '') + (b.t || '');
+      return '<w:p><w:pPr><w:spacing w:before="' + before + '" w:after="60"/></w:pPr><w:r><w:rPr>' + bold + '<w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/></w:rPr><w:t xml:space="preserve">' + advXmlEsc(txt) + '</w:t></w:r></w:p>';
+    }
+    var body = blocks.map(para).join('');
+    var doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + NL
+      + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body
+      + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>';
+    var ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + NL + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
+    var rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + NL + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+    return advZipStore([{ name: '[Content_Types].xml', data: advUtf8(ct) }, { name: '_rels/.rels', data: advUtf8(rels) }, { name: 'word/document.xml', data: advUtf8(doc) }]);
+  }
+  function advDownload(bytes, name, mime) {
+    var blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a'); a.href = url; a.download = name; a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+  function advReportHtml(s) {
+    var B = advBlocks(s);
+    function h(t) { return esc(t); }
+    var body = B.map(function (b) {
+      if (b.k === 'title') return '<h1>' + h(b.t) + '</h1>';
+      if (b.k === 'h2') return '<h2>' + h(b.t) + '</h2>';
+      if (b.k === 'h3') return '<h3>' + h(b.t) + '</h3>';
+      if (b.k === 'li') return '<div class="li">· ' + h(b.t) + '</div>';
+      return '<p>' + h(b.t) + '</p>';
+    }).join('' + String.fromCharCode(10));
+    return '<!doctype html><html><head><meta charset="utf-8"><title>AI 参谋 · 研判报告 · ' + h(s.case) + '</title><style>body{font-family:"Segoe UI","Microsoft YaHei",sans-serif;color:#111;max-width:860px;margin:24px auto;line-height:1.6;padding:0 18px}h1{font-size:22px}h2{font-size:16px;border-bottom:1px solid #ccc;padding-bottom:3px;margin-top:18px}h3{font-size:14px;margin:12px 0 4px}p{margin:4px 0}.li{margin:3px 0 3px 6px}@media print{body{margin:0;max-width:none}}</style></head><body>' + body + '</body></html>';
+  }
+  function advPrintReport() {
+    var s = ADVISOR[CURRENT]; if (!s || !s.advice) { toast('暂无研判可打印', 'bad'); return; }
+    var html = advReportHtml(s);
+    try {
+      var ifr = document.createElement('iframe'); ifr.style.position = 'fixed'; ifr.style.right = '0'; ifr.style.bottom = '0'; ifr.style.width = '0'; ifr.style.height = '0'; ifr.style.border = '0';
+      document.body.appendChild(ifr);
+      ifr.srcdoc = html;
+      ifr.onload = function () { try { ifr.contentWindow.focus(); ifr.contentWindow.print(); } catch (e) { toast('打印失败：' + e.message, 'bad'); } setTimeout(function () { try { ifr.remove(); } catch (e) {} }, 60000); };
+    } catch (e) { toast('打印失败：' + e.message, 'bad'); }
+  }
+  function closeAdv() { var m = $('#adv-modal'); if (m) m.hidden = true; syncModalOpen(); }
+  function openAdvMindmap() {
+    var s = ADVISOR[CURRENT];
+    if (!s || !s.mindmap) { toast('暂无思维导图（先生成任务卡或研判）', 'bad'); return; }
+    $('#adv-map-title').textContent = 'AI 参谋 · 思维导图 · ' + CURRENT;
+    $('#adv-map-body').innerHTML = '<div class="adv-map-wrap">' + s.mindmap + '</div>';
+    $('#adv-map-modal').hidden = false;
+    syncModalOpen();
+    var ex = $('#adv-map-svg');
+    if (ex) ex.onclick = function () {
+      var svg = $('#adv-map-body svg'); if (!svg) return;
+      var xml = '<?xml version="1.0" encoding="UTF-8"?>' + svg.outerHTML;
+      var blob = new Blob([xml], { type: 'image/svg+xml' }); var url = URL.createObjectURL(blob);
+      var a = document.createElement('a'); a.href = url; a.download = (CURRENT || 'mindmap') + '-mindmap.svg'; a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    };
+  }
+  function closeAdvMindmap() { var m = $('#adv-map-modal'); if (m) m.hidden = true; syncModalOpen(); }
+
+  // ---------- AI 全局研判卡 + 研判弹层轮询（M2/M3/M4） ----------
+  var ADV_GLOBAL = null, ADV_GLOBAL_POLL = null;
+  function loadAdvisorGlobal() {
+    return api('advisor/state').then(function (j) {
+      ADV_GLOBAL = j;
+      renderGlobalCard();
+      if (j && j.global && j.global.busy && !ADV_GLOBAL_POLL) scheduleGlobalPoll();
+    }).catch(function () { ADV_GLOBAL = { ok: false }; renderGlobalCard(); });
+  }
+  function scheduleGlobalPoll() {
+    if (ADV_GLOBAL_POLL) return;
+    var t0 = Date.now();
+    ADV_GLOBAL_POLL = setInterval(function () {
+      api('advisor/state').then(function (j) {
+        ADV_GLOBAL = j; renderGlobalCard();
+        var b = j && j.global && j.global.busy;
+        if (!b || Date.now() - t0 > 320000) {
+          clearInterval(ADV_GLOBAL_POLL); ADV_GLOBAL_POLL = null;
+          toast('全局研判已结束', 'ok');
+          if (CURRENT) loadAdvisor(CURRENT);
+        }
+      }).catch(function () {});
+    }, 2500);
+  }
+  function runAdvisorGlobal() {
+    post('advisor/global', {}).then(function (j) {
+      toast('已启动全局研判（约 1–4 分钟）', 'ok');
+      if (ADV_GLOBAL && ADV_GLOBAL.global) ADV_GLOBAL.global.busy = { kind: 'global' };
+      renderGlobalCard();
+      scheduleGlobalPoll();
+    }).catch(function (e) { toast('启动失败：' + e.message, 'bad'); });
+  }
+  function renderGlobalCard() {
+    var box = $('#ai-global'); if (!box) return;
+    var g = ADV_GLOBAL;
+    if (!g || g.ok === false) { box.innerHTML = ''; return; }
+    var gl = g.global || {};
+    var latest = gl.latest || null;
+    var stats = g.stats || gl.stats || null;
+    var summaries = g.summaries || {};
+    var cases = Object.keys(summaries);
+    var hasTask = cases.filter(function (k) { return summaries[k] && summaries[k].hasTask; }).length;
+    var staleN = cases.filter(function (k) { return summaries[k] && summaries[k].advice && summaries[k].stale; }).length;
+    var h = '<div class="aig-head"><b>AI 全局研判</b><span class="spacer"></span>'
+      + '<button class="btn" type="button" id="aig-run"' + (gl.busy ? ' disabled' : '') + '>' + (gl.busy ? '全局研判中…' : '全局研判') + '</button></div>';
+    h += '<div class="aig-meta">已建任务卡 ' + hasTask + '/' + cases.length + ' 条' + (staleN ? ' · 已过期 ' + staleN + ' 条' : '')
+      + (stats ? ' · 建议 采纳/否决/待定 = ' + stats.accepted + '/' + stats.rejected + '/' + stats.pending : '') + '</div>';
+    if (latest) {
+      h += '<div class="aig-verdict"><span class="chip">' + esc((latest.verdict && latest.verdict.confidence) || '') + '</span> ' + esc((latest.verdict && latest.verdict.summary) || '') + '</div>';
+      h += '<div class="aig-meta">全局研判于 ' + esc(String(latest.at || '').replace('T', ' ').slice(0, 19)) + (latest.quality && latest.quality.issues && latest.quality.issues.length ? ' · 质量检查：' + esc(latest.quality.issues.join('；')) : '') + '</div>';
+      if (latest.priorities && latest.priorities.length) {
+        h += '<div class="aig-pri">' + latest.priorities.map(function (p) {
+          return '<span class="aig-p"><span class="chip ' + (p.priority === 'P0' ? 'warn' : '') + '">' + esc(p.priority || '') + '</span> ' + esc(p.case || '全局') + '：' + esc(String(p.action || '').slice(0, 160)) + '</span>';
+        }).join('') + '</div>';
+      }
+      if (latest.risks && latest.risks.length) {
+        h += '<div class="aig-risks">' + latest.risks.map(function (r) { return '<span class="chip ' + (r.severity === 'high' ? 'bad' : (r.severity === 'medium' ? 'warn' : '')) + '" title="' + esc(String(r.text || '').slice(0, 300)) + '">' + esc((r.cases || []).join(',') || '全局') + ' · ' + esc(String(r.text || '').slice(0, 60)) + '</span>'; }).join(' ') + '</div>';
+      }
+    } else {
+      h += '<div class="aig-meta">尚未做全局研判：点右上「全局研判」让 AI 汇总全部线的任务卡与最新研判，给出优先级与跨线风险。</div>';
+    }
+    box.innerHTML = '<div class="aig-box">' + h + '</div>';
+    var rb = $('#aig-run'); if (rb) rb.addEventListener('click', runAdvisorGlobal);
+  }
+  function advPollModal() {
+    var kase = CURRENT, t0 = Date.now();
+    function tick() {
+      api('advisor/state?case=' + encodeURIComponent(kase)).then(function (j) {
+        ADVISOR[kase] = j;
+        if (CURRENT === kase) renderAdvisorBlock();
+        if (j && j.busy && Date.now() - t0 < 320000) { setTimeout(tick, 2500); return; }
+        if (CURRENT === kase && $('#adv-modal') && !$('#adv-modal').hidden) openAdvDetail();
+      }).catch(function () { if (Date.now() - t0 < 320000) setTimeout(tick, 3000); });
+    }
+    setTimeout(tick, 2000);
+  }
+
+
   // ---------- tabs ----------
   // 决策台：待决策事项可点「选项」做出决定（写进 projects.json 的 decided + decisions.jsonl 台账）
   function decisionChoices(x) {
@@ -890,6 +1433,7 @@
       var sel = $('#r-case');
       if (sel) sel.innerHTML = DATA.projects.map(function (p) { return '<option value="' + esc(p.case) + '">' + esc(p.case) + '</option>'; }).join('');
       renderDecisions(); renderDead(); renderList();
+      loadAdvisorGlobal();
       if (CURRENT) renderDetail();
       renderRuns();
       checkEnv();
@@ -980,9 +1524,24 @@
   var bc = $('#brief-close'); if (bc) bc.addEventListener('click', closeBrief);
   var bai = $('#brief-ai'); if (bai) bai.addEventListener('click', aiBriefGenerate);
   var bm = $('#brief-modal'); if (bm) bm.addEventListener('click', function (ev) { if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-close') === '1') closeBrief(); });
+  var advCloseBtn = $('#adv-close'); if (advCloseBtn) advCloseBtn.addEventListener('click', closeAdv);
+  var advExportBtn = $('#adv-export-md'); if (advExportBtn) advExportBtn.addEventListener('click', function () {
+    var s = ADVISOR[CURRENT]; var md = advMarkdown(s); if (!md) { toast('暂无研判可导出', 'bad'); return; }
+    advDownload(md, (CURRENT || 'report') + '-advice-' + ((s.advice && s.advice.id) || 'report') + '.md', 'text/markdown;charset=utf-8');
+  });
+  var advDocxBtn = $('#adv-export-docx'); if (advDocxBtn) advDocxBtn.addEventListener('click', function () {
+    var s = ADVISOR[CURRENT]; if (!s || !s.advice) { toast('暂无研判可导出', 'bad'); return; }
+    try { advDownload(advDocxBytes(s), (CURRENT || 'report') + '-advice-' + ((s.advice && s.advice.id) || 'report') + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'); toast('已导出 Word（.docx）', 'ok'); } catch (e) { toast('导出 Word 失败：' + e.message, 'bad'); }
+  });
+  var advPrintBtn = $('#adv-print'); if (advPrintBtn) advPrintBtn.addEventListener('click', advPrintReport);
+  var advModalEl = $('#adv-modal'); if (advModalEl) advModalEl.addEventListener('click', function (ev) { if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-close-adv') === '1') closeAdv(); });
+  var advMapClose = $('#adv-map-close'); if (advMapClose) advMapClose.addEventListener('click', closeAdvMindmap);
+  var advMapModalEl = $('#adv-map-modal'); if (advMapModalEl) advMapModalEl.addEventListener('click', function (ev) { if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-close-map') === '1') closeAdvMindmap(); });
   document.addEventListener('keydown', function (ev) {
     if (ev.key !== 'Escape') return;
     var lm = $('#llm-modal'); if (lm && !lm.hidden) { closeLlmSettings(); return; }
+    var mm = $('#adv-map-modal'); if (mm && !mm.hidden) { closeAdvMindmap(); return; }
+    var am = $('#adv-modal'); if (am && !am.hidden) { closeAdv(); return; }
     var m = $('#brief-modal'); if (m && !m.hidden) closeBrief();
   });
   // ---------- AI 设置（LLM API） ----------

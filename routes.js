@@ -57,10 +57,35 @@ export function makeHandler(core, opts = {}) {
           return text(res, 404, '', 'text/css; charset=utf-8')
         }
       }
+      if (req.method === 'GET' && p === '/api/simdesk/agent/probe') {
+        // 诊断：DSH 宿主是否向插件暴露 subagents / agents 服务（只读；?run=1 时起一个极小子代理验证返回结构，会消耗少量 token）
+        if (typeof opts.agentProbe !== 'function') return json(res, 200, { ok: false, error: 'agentProbe not wired' })
+        // 安全：run=1 会真的起一个极小子代理（有副作用/耗 token）→ 必须带 POST 同款请求头；只读探测（不带 run）不受影响
+        const probeRun = flag(url.searchParams.get('run'))
+        if (probeRun && req.headers['x-dsh-simdesk'] !== '1') return json(res, 403, { ok: false, error: 'probe ?run=1 需要请求头 x-dsh-simdesk: 1' })
+        return json(res, 200, { ok: true, ...(await opts.agentProbe({ run: probeRun, text: (url.searchParams.get('q') || '').slice(0, 2000) })) })
+      }
+      if (req.method === 'GET' && p === '/api/simdesk/advisor/state') {
+        const adv = core.advisor
+        if (!adv) return json(res, 200, { ok: false, error: 'advisor 未启用' })
+        const kase = url.searchParams.get('case') || ''
+        if (kase && badCase(kase)) return json(res, 400, { ok: false, error: 'bad case' })
+        if (!kase) return json(res, 200, { ok: true, summaries: await adv.summaries(), global: adv.globalState ? adv.globalState() : null, stats: adv.stats ? adv.stats() : null })
+        return json(res, 200, await adv.state(kase))
+      }
+      if (req.method === 'GET' && p === '/api/simdesk/advisor/runs') {
+        const adv = core.advisor
+        if (!adv) return json(res, 200, { ok: false, error: 'advisor 未启用' })
+        const kase = url.searchParams.get('case') || ''
+        if (kase && badCase(kase)) return json(res, 400, { ok: false, error: 'bad case' })
+        return json(res, 200, { ok: true, runs: adv.listRuns(kase || '') })
+      }
       if (req.method === 'GET' && p === '/api/simdesk/overview') {
         const data = await core.board(flag(url.searchParams.get('fresh')))
         // 决策台账（采纳/否决 记录）随 overview 一起给页面，避免页面再多跑一次请求
         data.decisionsLedger = core.readDecisionLedger ? core.readDecisionLedger() : []
+        // AI 参谋摘要（任务卡一句话 / 变量 chips / 最新研判）随看板一起给页面
+        try { if (core.advisor) data.advisor = await core.advisor.summaries(data) } catch (err) { try { if (core.audit) core.audit('advisor_summary_error', { error: String((err && err.message) || err).slice(0, 200) }) } catch {} }
         // B1：overview 成功后顺带同步一次运行记录（内部 60 s 去抖；失败不影响看板，但错误要能看见）
         if (core.syncRuns) core.syncRuns(false).catch(() => {})
         const syncError = core.getSyncError ? core.getSyncError() : ''
@@ -235,6 +260,57 @@ export function makeHandler(core, opts = {}) {
           if (badCase(kase)) return json(res, 400, { error: 'bad case' })
           if (body.model != null && String(body.model).length > 200) return json(res, 400, { error: 'model 过长（>200）' })
           return json(res, 200, { ok: true, ...(await core.suggest(kase, { useAi: body.ai === true || body.ai === 1 || body.ai === '1' || body.ai === 'true', force: true, model: body.model })) })
+        }
+        if (p === '/api/simdesk/advisor/run') {
+          const adv = core.advisor
+          if (!adv) return json(res, 200, { ok: false, error: 'advisor 未启用' })
+          const kase = String(body.case || '')
+          if (badCase(kase)) return json(res, 400, { ok: false, error: 'bad case' })
+          const kind = String(body.kind || 'analyze')
+          if (!['task', 'analyze', 'all'].includes(kind)) return json(res, 400, { ok: false, error: 'bad kind（task|analyze|all）' })
+          if (String(body.focus || '').length > 500) return json(res, 400, { ok: false, error: 'focus 过长（≤500）' })
+          const r = await adv.run(kase, kind, String(body.focus || ''))
+          return json(res, r.ok ? 200 : 409, r)
+        }
+        if (p === '/api/simdesk/advisor/feedback') {
+          const adv = core.advisor
+          if (!adv) return json(res, 200, { ok: false, error: 'advisor 未启用' })
+          const kase = String(body.case || '')
+          if (badCase(kase)) return json(res, 400, { ok: false, error: 'bad case' })
+          const r = adv.feedback(kase, String(body.adviceId || ''), String(body.verdict || ''), String(body.note || ''), String(body.recommendationId || ''))
+          return json(res, r.ok ? 200 : 400, r)
+        }
+        if (p === '/api/simdesk/advisor/global') {
+          const adv = core.advisor
+          if (!adv || !adv.runGlobal) return json(res, 200, { ok: false, error: 'advisor 未启用' })
+          const r = await adv.runGlobal()
+          return json(res, r.ok ? 200 : (r.code === 'busy' ? 409 : 400), r)
+        }
+        if (p === '/api/simdesk/advisor/apply') {
+          const adv = core.advisor
+          if (!adv || !adv.applyUpdates) return json(res, 200, { ok: false, error: 'advisor 未启用' })
+          const kase = String(body.case || '')
+          if (badCase(kase)) return json(res, 400, { ok: false, error: 'bad case' })
+          const part = ['all', 'watch', 'task'].includes(String(body.part || 'all')) ? String(body.part || 'all') : 'all'
+          const r = adv.applyUpdates(kase, String(body.adviceId || ''), part)
+          return json(res, r.ok ? 200 : 400, r)
+        }
+        if (p === '/api/simdesk/advisor/redteam') {
+          const adv = core.advisor
+          if (!adv || !adv.runRedTeam) return json(res, 200, { ok: false, error: 'advisor 未启用' })
+          const kase = String(body.case || '')
+          if (badCase(kase)) return json(res, 400, { ok: false, error: 'bad case' })
+          const r = await adv.runRedTeam(kase, String(body.adviceId || ''))
+          return json(res, r.ok ? 200 : (r.code === 'busy' ? 409 : 400), r)
+        }
+        if (p === '/api/simdesk/advisor/ask') {
+          const adv = core.advisor
+          if (!adv || !adv.ask) return json(res, 200, { ok: false, error: 'advisor 未启用' })
+          const kase = String(body.case || '')
+          if (badCase(kase)) return json(res, 400, { ok: false, error: 'bad case' })
+          if (String(body.question || '').length > 1000) return json(res, 400, { ok: false, error: 'question 过长（≤1000）' })
+          const r = await adv.ask(kase, String(body.adviceId || ''), String(body.question || ''))
+          return json(res, r.ok ? 200 : (r.code === 'busy' ? 409 : 400), r)
         }
       }
       return json(res, 404, { error: 'not found' })

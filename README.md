@@ -136,6 +136,7 @@ tar -xzf dsh-simdesk-0.3.0.tgz     # 解压出 package/ 目录，即插件目录
 - **决策台**：待决策事项选项按钮 + 自定义；`POST /decisions` 写 `var/projects.json` 的 `decided`（改前备份 `projects.json.bak-<时间>`）并追加 `var/simdesk/decisions.jsonl`；路线「采纳 / 否决」记台账。
 - **决策详情 brief 弹层 + AI 生成**：静态 brief（`local-data.js` / `briefs.js`）优先；没有时 `POST /brief/generate` 用 DSH 默认模型（或外部 LLM）读证据包生成，缓存 `var/simdesk/briefs-ai.json`，标「由模型生成 · 未验证」。
 - **AI 路线**：`POST /api/simdesk/suggest` 生成 2–3 条路线（最多保留 5 条）并缓存 `var/simdesk/suggestions.json`；DSH 默认模型优先，不可用回退外部 LLM；`GET /suggest` 只读缓存、不触发 AI。
+- **AI 参谋（advisor）**：在 DSH 里起 in-process 子代理（`ctx.get('subagents').startActivation`，`delivery:'caller'`；不可用时回退单次 LLM）。三条线：① **任务卡**（goal / 完成判据 / 物理与机理 / 已知问题，任务无关：复现、进度、扫描、设计皆可）；② **关键变量表**（AI 识别，代码按 45 s tick 回填：solver / board / csv / runjson / mcp / manual 六类数据源 + 阈值 + 状态 + 事件 + 状态指纹）；③ **研判与建议**（结论先行 BLUF、执行摘要、关键数字、带 L1–L5 分层与置信度的发现、优先级建议含验证判据与停止条件、局限、引用）。状态指纹变化/缺少研判时**自动触发**（每线 ≥10 分钟、每小时 ≤6 次；`SIMDESK_ADVISOR_AUTO=0` 关）。另有：全局研判（多线 roll-up）、红队复核（第二个子代理审引用/数字/推断）、多轮追问、AI 修订（watchUpdates/taskUpdates 需点「应用」才写回）、**科研感态势图**（adv-charts.js 确定性 SVG：变量区间图、残差/监测量历史（对数纵轴 + 判据线）、GCI 图、可信度矩阵）、**思维导图**（adv-mindmap.js 两侧布局 + 关键数字分支）、**导出**（MD / Word .docx / 打印存 PDF）。数据落 `var/simdesk/advisor/`（tasks / watch / advice / runs / events.jsonl / global.jsonl / state.json / mcp.json）。
 - **外部 LLM 设置**：页面「AI 设置」→ `POST /llm/config` 写 `var/simdesk/llm.json`（只合并文件层，不落盘 env key）；`GET /llm/status` 不回显 apiKey。
 - **运行记录**：`var/simdesk/runs.jsonl` 追加写（`case/title/status/summary/evidence/source/runKey/step/target`），按 `runKey` 取最后一条去重；`POST /sync` 强制自动登记一次。
 - **环境自检**：`GET /api/simdesk/env` 检查 root / python / fluentPython / Node / 算例登记 / 理论库快照 / 外部 LLM（可选），缺项在页面顶部红条提示。
@@ -169,6 +170,9 @@ tar -xzf dsh-simdesk-0.3.0.tgz     # 解压出 package/ 目录，即插件目录
 | GET | `/jobs/:id/export.csv` | 全量监控 CSV 导出 |
 | GET | `/mcp/tools` | COMSOL MCP 工具白名单 |
 | GET | `/mcp/status` | COMSOL MCP 状态（调 `comsol_detect`） |
+| GET | `/advisor/state?case=X` | AI 参谋状态：任务卡 / 变量表 / 最新研判 / 态势图 figures / 思维导图 mindmap / runs / events / stale（无 case 时返回各线摘要 + 全局研判 + 采纳统计） |
+| GET | `/advisor/runs?case=X` | AI 参谋运行记录（task / analyze / global / redteam / followup） |
+| GET | `/agent/probe` | 诊断：subagents/agents 服务形态；`?run=1` 起极小子代理（需 `x-dsh-simdesk: 1` 头） |
 | POST | `/gate` | `{case}` 重跑 `sim_gate.py` + `sim_preflight.py` |
 | POST | `/search` | `{query, top}` 决策链检索 |
 | POST | `/decisions` | `{kind: "decision" 或 "route", case, ref, choice, note}` 写决策 |
@@ -182,6 +186,12 @@ tar -xzf dsh-simdesk-0.3.0.tgz     # 解压出 package/ 目录，即插件目录
 | POST | `/sync` | 强制自动登记一次 |
 | POST | `/runs` | `{case, title, status, summary, evidence}` 追加运行记录 |
 | POST | `/suggest` | `{case, ai, model}` 生成 AI 路线（`ai: true` 才调模型） |
+| POST | `/advisor/run` | `{case, kind: 'task'\|'analyze'\|'all', focus?}` 启动任务卡/研判（全局互斥，busy 返回 409） |
+| POST | `/advisor/global` | 启动多线全局研判 |
+| POST | `/advisor/feedback` | `{case, adviceId, verdict: 'accepted'\|'rejected', note?, recommendationId?}` 采纳/否决 |
+| POST | `/advisor/apply` | `{case, adviceId, part}` 应用 AI 的 watchUpdates / taskUpdates 修订 |
+| POST | `/advisor/redteam` | `{case, adviceId}` 红队复核 |
+| POST | `/advisor/ask` | `{case, adviceId, question}` 多轮追问（回答追加到 advice.followups） |
 
 ## launchers.json 格式
 
@@ -230,6 +240,7 @@ standalone 模式没有 DSH 的默认模型注入，AI 路线 / AI brief 只走�
 - **不自动 kill 任何求解器**：作业取消 running 只写 `control.json`；受控启动没有「停止」按钮。
 - 受限沙箱里子进程写 `var/simdesk` 可能被拒；用 DSH 宿主，或设 `SIMDESK_DATA_DIR` 指向可写目录。
 - 作业同 solver 串行；COMSOL `start_session` 吃内存（约 0.6–1.6 GB），Fluent 跑着时不要点。
+- **AI 参谋**：需要 DSH 活动会话（父会话）才能起子代理；没有 subagents 时回退单次 LLM（无工具/无 MCP 读数，会标注）。子代理继承父会话工具权限，「只读」是提示词约束而非硬隔离。每次研判约 1–4 分钟、耗 token；自动触发有 10 分钟/线与 6 次/小时上限，可用 `SIMDESK_ADVISOR_AUTO=0` 关闭。追问回答可能带模型思考前缀（原样保留）。发布包不含本机 `var/simdesk/advisor` 数据。
 
 ## 隐私与安全
 
@@ -257,6 +268,10 @@ node selftest/mock-env-banner-test.mjs
 node selftest/review-fixes-test.mjs
 node selftest/review2-fixes-test.mjs
 node selftest/review3-fixes-test.mjs
+node selftest/advisor-test.mjs        # AI 参谋：schema/解析/监控/runner/global/redteam/ask/apply/自动触发（stub 子代理，不调模型）
+node selftest/adv-charts-test.mjs     # 态势图 SVG 纯函数
+node selftest/adv-mindmap-test.mjs    # 思维导图 SVG 纯函数
+node selftest/advisor-exam.mjs        # 历史考卷（只读已落盘 advice；未设 SIMDESK_ROOT 时 SKIP）
 python selftest/solver-activity-test.py
 python selftest/sync-runs-test.py
 python selftest/parse-fluent-test.py

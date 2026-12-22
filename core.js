@@ -557,7 +557,7 @@ export function createSimdesk(options = {}) {
   }
 
   const mcpBridge = join(root, 'simdesk', 'mcp_bridge.py')
-  const mcpPython = options.mcpPython || pickPython()
+  const mcpPython = options.mcpPython || python
   // C4：COMSOL MCP 白名单（与 simdesk/mcp_bridge.py 内白名单一致；comsol_run_python 不在其中）
   const MCP_ALLOW = ['comsol_detect', 'comsol_start_session', 'comsol_attach_session', 'comsol_session_status', 'comsol_list_models', 'comsol_load_model', 'comsol_describe_model', 'comsol_get_parameters', 'comsol_set_parameters', 'comsol_set_property', 'comsol_solve_start', 'comsol_solve_status', 'comsol_evaluate', 'comsol_export_plot_image', 'comsol_export_output', 'comsol_snapshot', 'comsol_end_session']
   let mcpChain = Promise.resolve()

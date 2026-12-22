@@ -2,6 +2,20 @@
 
 本文件记录 dsh-simdesk 的版本变更。版本号遵循语义化版本（SemVer）。
 
+## 0.4.0 — 2026-12-22
+
+### AI 参谋（M1–M4）
+- 新增 **AI 参谋**（DSH 子代理，ctx.get('subagents').startActivation，delivery:'caller'）：任务卡（goal/doneCriteria/physics/knownIssues）、关键变量表（solver/board/csv/runjson/mcp/manual 数据源 + 阈值 + 事件 + 状态指纹）、研判与建议（observations/inferences/findings/recommendations，学术表述规范 + 引用 + quality 检查）。新文件 advisor.js、advisor-monitor.js、adv-charts.js。
+- 自动触发：monitorTick（45 s）在状态指纹变化 / 缺少研判时自动 analyze（每线 ≥10 分钟、每小时 ≤6 次；SIMDESK_ADVISOR_AUTO=0 关闭）；MCP 表达式快照（COMSOL 活会话时）。
+- 全局研判（多线 roll-up）、红队复核（第二个子代理独立审查 advice）、多轮追问（followups）、AI 修订待确认（watchUpdates/taskUpdates + apply）。
+- 科研感态势图（M4）：确定性 SVG——关键变量区间图、残差/监测量历史（对数纵轴 + 判据线）、GCI/网格无关性图、可信度矩阵；弹层「态势图」区 + 导出 SVG。增补：高级思维导图（adv-mindmap.js，两侧布局 + 分支色板 + 贝塞尔曲线；弹层「思维导图」按钮 → 宽弹层 + 导出 SVG）。
+- 报告导出：弹层「导出 MD / 导出 Word / 打印/PDF」——Word 为客户端纯 JS 生成的最小 OOXML .docx（无依赖），打印/PDF 用隐藏 iframe + window.print()。
+- 思维导图增「关键数字」分支（adv-mindmap.js 接收 keyMetrics，≤4 个指标，按 status 着色）。
+- 报告式增强（advisor-v2）：advice 增 executiveSummary / keyMetrics / suggestedQuestions / sinceLast；弹层研判置顶（结论 → 执行摘要 → 关键数字卡 → 背景材料 → 证据与细节），追问 chips、「导出报告 (MD)」、meta 行（引用来源数/发现/建议/触发/过期）。
+- 新接口：GET /api/simdesk/advisor/state(?case=)、/advisor/runs；POST /api/simdesk/advisor/run、/feedback、/global、/apply、/redteam、/ask。
+- 修复：core.js 的 MCP 桥 python 解析（mcpPython 用 config.python/解析后的 python，不再退回 PATH 上的 python）。
+- 新增 selftest：advisor-test.mjs（89）、adv-charts-test.mjs（24）、advisor-exam.mjs（历史考卷，4 PASS）。
+
 ## 0.3.0 — 2026-12-20
 
 发布化版本：去本机硬编码、拆个人数据、可公开发布。
