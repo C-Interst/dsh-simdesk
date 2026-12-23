@@ -1096,15 +1096,17 @@ export function createAdvisor(options = {}) {
       anyBusy: running ? { ...running } : null,
       fingerprint: fp,
       stale: Boolean(latest && latest.fingerprint && fp && latest.fingerprint !== fp),
-      roadmap: stateRoadmap(kase),
+      roadmap: stateRoadmap(kase, 'light'),
+      roadmapDark: stateRoadmap(kase, 'dark'),
     }
   }
 
-  function stateRoadmap(kase) {
-    const info = readJson(join(dataDir, 'roadmap', kase + '.info.json'), null)
+  function stateRoadmap(kase, theme = 'light') {
+    const suffix = theme === 'dark' ? '-dark' : ''
+    const info = readJson(join(dataDir, 'roadmap', kase + suffix + '.info.json'), null)
     if (!info) return null
     const kit = roadmapKit()
-    if (kit && info.key) { try { info.stale = info.key !== roadmapKey(kase, info.theme || 'light', kit) } catch {} }
+    if (kit && info.key) { try { info.stale = info.key !== roadmapKey(kase, info.theme || theme, kit) } catch {} }
     return info
   }
 
