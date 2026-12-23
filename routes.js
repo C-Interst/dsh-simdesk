@@ -261,6 +261,15 @@ export function makeHandler(core, opts = {}) {
           if (body.model != null && String(body.model).length > 200) return json(res, 400, { error: 'model 过长（>200）' })
           return json(res, 200, { ok: true, ...(await core.suggest(kase, { useAi: body.ai === true || body.ai === 1 || body.ai === '1' || body.ai === 'true', force: true, model: body.model })) })
         }
+        if (p === '/api/simdesk/advisor/roadmap') {
+          const adv = core.advisor
+          if (!adv || typeof adv.roadmap !== 'function') return json(res, 200, { ok: false, error: 'advisor 未启用' })
+          const kase = String(body.case || '')
+          if (badCase(kase)) return json(res, 400, { ok: false, error: 'bad case' })
+          const theme = body.theme === 'dark' ? 'dark' : 'light'
+          const r = await adv.roadmap(kase, { theme, force: Boolean(body.force) })
+          return json(res, r.ok ? 200 : 500, r)
+        }
         if (p === '/api/simdesk/advisor/run') {
           const adv = core.advisor
           if (!adv) return json(res, 200, { ok: false, error: 'advisor 未启用' })

@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f1f5f9;--fg:#0f172a;--sub:#64748b;--line:#dbe3ee;--card:#fff;--accent:#2563eb}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1220;--fg:#e8edf5;--sub:#8fa2bd;--line:#243350;--card:#101a2c}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:'Microsoft YaHei','Noto Sans SC','Source Han Sans SC',sans-serif;
+  background:var(--bg);color:var(--fg);display:flex;flex-direction:column}
+header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;
+  border-bottom:1px solid var(--line);background:var(--card)}
+header b{font-size:15px;margin-right:6px}
+button{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.pri{background:var(--accent);color:#fff;border-color:var(--accent)}
+label{font-size:13px;color:var(--sub);display:flex;align-items:center;gap:5px}
+main{flex:1;display:flex;min-height:0}
+#stage{flex:1;overflow:auto;padding:16px;display:flex;justify-content:center;align-items:flex-start}
+#wrap{position:relative;line-height:0;box-shadow:0 0 0 1px var(--line)}
+#wrap svg{display:block}
+#side{width:300px;overflow:auto;border-left:1px solid var(--line);background:var(--card);
+  padding:12px 14px;font-size:13px}
+#side h3{margin:0 0 8px;font-size:13px;color:var(--sub);font-weight:600}
+#note{font-size:11.5px;line-height:1.5;color:#b45309;background:rgba(180,83,9,.08);
+  border:1px solid rgba(180,83,9,.25);border-radius:8px;padding:7px 9px;margin-bottom:8px;
+  display:none}
+#note.on{display:block}
+.row .v.shrunk{color:#b45309}
+.row{display:flex;gap:6px;align-items:baseline;padding:5px 0;border-bottom:1px dashed var(--line)}
+.row .k{flex:1;min-width:0;color:var(--sub);font-size:11.5px;word-break:break-all}
+.row .v{font-weight:600;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .v.empty{color:#94a3b8;font-weight:400}
+.tip{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  pointer-events:none}
+#emptyhint{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:12px;
+  color:var(--sub)}
+</style>
+</head>
+<body>
+<header>
+  <b>技术路线图 · 填字器</b>
+  <label><input type="checkbox" id="theme"> 深色</label>
+  <label><input type="checkbox" id="showports" checked> 显示输入口</label>
+  <label><input type="checkbox" id="onlyempty"> 只看空输入口</label>
+  <button id="fill">填入示例文字</button>
+  <button id="clear">清空</button>
+  <button class="pri" id="dl-svg">导出 SVG</button>
+  <button class="pri" id="dl-png">导出 PNG</button>
+  <button id="dl-json">导出 JSON</button>
+  <button id="copy-json">复制 JSON</button>
+  <span id="prog" style="margin-left:auto;font-size:13px;color:var(--sub)">已填 0 / 共 0 个输入口</span>
+</header>
+<main>
+  <div id="stage">
+    <div id="wrap">
+      <div id="svg-light" hidden>__SVG_LIGHT__</div>
+      <div id="svg-dark" hidden>__SVG_DARK__</div>
+      <div id="over"></div>
+    </div>
+  </div>
+  <aside id="side">
+    <h3>输入口（<span id="cnt">0</span>）</h3>
+    <div id="note"></div>
+    <div id="rows"></div>
+  </aside>
+</main>
+
+<script>
+const SLOTS = __SLOTS_JSON__;
+const SPEC  = __SPEC_JSON__;
+const CHARW = __CHARW_JSON__;
+const TAGL  = __TAGLAYOUT_JSON__;
+window.__EXAMPLE__ = __EXAMPLE_JSON__;
+const CW = __CANVAS_W__, CH = __CANVAS_H__;
+
+// 与 Python 端 measure() 对齐的量字：优先用字形宽度表，逐字累加 + 2% 余量
+function estWidth(s, size, bold){
+  const tbl = CHARW[bold ? 'bold' : 'regular'] || {};
+  let w = 0;
+  for (const ch of s){
+    if (tbl[ch] !== undefined) w += tbl[ch];
+    else if (/[\u2e80-\u9fff\uff00-\uffef\u3000-\u303f]/.test(ch)) w += 1.0;
+    else w += 0.55;
+  }
+  return w * size * 1.02;
+}
+function textWidth(t, s, size, bold){
+  // 浏览器里能拿到真实字形就优先用它
+  if (typeof t.getComputedTextLength === 'function'){
+    try { return t.getComputedTextLength(); } catch(e) {}
+  }
+  return estWidth(s, size, bold);
+}
+const byId = new Map(SLOTS.map(s => [s.id, s]));
+const wrap = document.getElementById('wrap'), over = document.getElementById('over');
+const rows = document.getElementById('rows');
+let scale = 1;
+
+function layer(){ return document.getElementById(document.getElementById('theme').checked ? 'svg-dark' : 'svg-light'); }
+function syncTheme(){
+  const d = document.getElementById('theme').checked;
+  document.getElementById('svg-light').hidden = d;
+  document.getElementById('svg-dark').hidden = !d;
+  rebuild();
+}
+function fit(){
+  const stage = document.getElementById('stage');
+  const H = parseFloat(wrap.dataset.h || CH);
+  const w = Math.min(stage.clientWidth - 32, CW);
+  scale = Math.max(0.3, w / CW);
+  wrap.style.width = (CW * scale) + 'px';
+  wrap.style.height = (H * scale) + 'px';
+  const L = layer();
+  L.style.transformOrigin = '0 0';
+  L.style.transform = `scale(${scale})`;
+  L.style.width = CW + 'px'; L.style.height = H + 'px';
+  over.style.width = wrap.style.width; over.style.height = wrap.style.height;
+}
+
+function slotBox(s){ return s.box; }
+
+function applyText(s, host){
+  const t = host ? host.querySelector('text') : null;
+  if (!t) return s.size;
+  let size = s.size;
+  t.textContent = s.text || '';
+  while (size > 9 && textWidth(t, s.text || '', size, s.bold) > s.maxWidth){ size -= 0.5; }
+  t.setAttribute('font-size', size);
+  // 标签的宽度是按「空输入口」定的，填长文字会放不下；提示改用 Python 端重新排版
+  s._shrunk = size < s.size - 0.01;
+  return size;
+}
+
+function updateNote(){
+  const bad = SLOTS.filter(s => s._shrunk && s.text);
+  const n = document.getElementById('note');
+  if (!bad.length){ n.className = ''; n.textContent = ''; return; }
+  n.className = 'on';
+  n.textContent = `${bad.length} 个输入口的文字比框宽，已自动缩小字号（不截断）。`
+    + `想要原始字号：把这段文字导出 JSON，再用 roadmap_kit.py render 重排。`;
+}
+
+function updateProg(){
+  const el = document.getElementById('prog');
+  if (el) el.textContent = '已填 ' + SLOTS.filter(x => x.text).length + ' / 共 ' + SLOTS.length + ' 个输入口';
+}
+function applyOnlyEmpty(){
+  const box = document.getElementById('onlyempty');
+  const only = !!(box && box.checked);
+  document.querySelectorAll('#rows .row').forEach(r => {
+    r.style.display = (only && r.dataset && r.dataset.filled === '1') ? 'none' : '';
+  });
+}
+
+function rebuild(){
+  over.innerHTML = '';
+  rows.innerHTML = '';
+  // 标签先按文字宽度重排（可能折行、长高），再按最终位置放点击区
+  relayoutTags();
+  fit();
+  const show = document.getElementById('showports').checked;
+  let filled = 0;
+  for (const s of SLOTS){
+    const host = layer().querySelector(`[data-slot="${CSS.escape(s.id)}"]`);
+    const b = host ? host.getAttribute('data-box').split(',').map(Number) : [s.box.x,s.box.y,s.box.w,s.box.h];
+    s._box = {x:b[0], y:b[1], w:b[2], h:b[3]};
+    if (host) applyText(s, host);
+    const has = !!s.text;
+    if (has) filled++;
+    const el = document.createElement('div');
+    el.className = 'slot';
+    el.style.cssText = `position:absolute;left:${s._box.x*scale}px;top:${s._box.y*scale}px;`
+      + `width:${s._box.w*scale}px;height:${s._box.h*scale}px;`
+      + `outline:1px dashed ${has ? 'transparent' : '#94a3b8'};border-radius:6px;`
+      + `background:${has ? 'transparent' : 'rgba(148,163,184,.12)'};cursor:text`;
+    el.title = s.id + ' · ' + s.kind + ' · ' + s.size + 'px';
+    el.addEventListener('click', () => { if (!el.querySelector('textarea')) edit(el, s); });
+    if (!show && !has) el.style.visibility = 'hidden';
+    over.appendChild(el);
+
+    const r = document.createElement('div');
+    r.className = 'row';
+    r.innerHTML = `<span class="k">${s.id}</span><span class="v ${has?'':'empty'}${s._shrunk?' shrunk':''}">${has ? s.text : '（空）'}</span>`;
+    r.querySelector('.v').addEventListener('click', () => { over.querySelectorAll('.slot')[SLOTS.indexOf(s)].click(); });
+    r.dataset.filled = has ? '1' : '0';
+    rows.appendChild(r);
+    s._row = r;
+  }
+  document.getElementById('cnt').textContent = filled + ' / ' + SLOTS.length;
+  updateProg();
+  applyOnlyEmpty();
+  updateNote();
+}
+
+function commit(s, val){
+  s.text = val;
+  const host = layer().querySelector(`[data-slot="${CSS.escape(s.id)}"]`);
+  applyText(s, host);
+  // 标签框宽依赖文字长度：填完立刻重排（会顺带更新 data-box 和文字 x/y）
+  if (s.kind === 'tag'){ relayoutTags(); applyText(s, host); }
+  const v = s._row.querySelector('.v');
+  v.textContent = val || '（空）';
+  v.className = 'v' + (val ? '' : ' empty') + (s._shrunk ? ' shrunk' : '');
+  if (s._row && s._row.dataset) s._row.dataset.filled = val ? '1' : '0';
+  const el = over.children[SLOTS.indexOf(s)];
+  el.style.outline = '1px dashed ' + (val ? 'transparent' : '#94a3b8');
+  el.style.background = val ? 'transparent' : 'rgba(148,163,184,.12)';
+  document.getElementById('cnt').textContent = SLOTS.filter(x => x.text).length + ' / ' + SLOTS.length;
+  updateProg();
+  applyOnlyEmpty();
+  updateNote();
+}
+
+function edit(el, s){
+  const ta = document.createElement('textarea');
+  ta.value = s.text || '';
+  ta.style.cssText = 'width:100%;height:100%;border:0;outline:2px solid #2563eb;'
+    + 'border-radius:6px;resize:none;padding:0 4px;margin:0;background:#fff;color:#0f172a;'
+    + `font:${s.bold ? 700 : 400} ${Math.max(9, s.size * scale * 0.9)}px/1.2 'Microsoft YaHei',sans-serif;`
+    + `text-align:${s.anchor === 'middle' ? 'center' : s.anchor === 'end' ? 'right' : 'left'}`;
+  el.appendChild(ta);
+  ta.focus(); ta.select();
+  const done = () => { const v = ta.value.trim(); ta.remove(); commit(s, v); };
+  ta.addEventListener('blur', done, {once:true});
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); ta.blur(); }
+    if (e.key === 'Escape'){ ta.value = s.text || ''; ta.blur(); }
+  });
+}
+
+// ---- 标签重排：标签框宽本来是按「空输入口」定的，填了字要重算宽度并折行
+const NS = 'http://www.w3.org/2000/svg';
+function tagWidth(s){
+  if (!s.text) return TAGL.blank_w;
+  const host = layer().querySelector(`[data-slot="${CSS.escape(s.id)}"]`);
+  const t = host ? host.querySelector('text') : null;
+  const w = t ? textWidth(t, s.text, TAGL.font, true) : estWidth(s.text, TAGL.font, true);
+  return Math.ceil(w) + 2 * TAGL.pad;
+}
+function relayoutTags(){
+  const svg = layer().firstElementChild;
+  const n = SLOTS.filter(s => s.kind === 'tag').length;
+  if (!n) return;
+  const pad = TAGL.pad, arrow = TAGL.arrow, font = TAGL.font;
+  const ws = SLOTS.filter(s => s.kind === 'tag').map(tagWidth);
+  const areaW = TAGL.area1 - TAGL.area0;
+  const lines = []; let cur = [], curw = 0;
+  for (let i = 0; i < n; i++){
+    const add = cur.length ? arrow + ws[i] : ws[i];
+    if (cur.length && curw + add > areaW){ lines.push(cur); cur = [i]; curw = ws[i]; }
+    else { cur.push(i); curw += add; }
+  }
+  if (cur.length) lines.push(cur);
+
+  const lineH = TAGL.tag_h + TAGL.line_gap;
+  const barH = 2 * TAGL.bar_pad + lines.length * TAGL.tag_h
+             + (lines.length - 1) * TAGL.line_gap;
+  const oldH = TAGL.bar_h;
+  const dy = barH - oldH;
+  const barY = TAGL.bar_y;
+
+  // 画布长高（内容变多时）
+  if (dy > 0){
+    const newH = CH + dy;
+    svg.setAttribute('height', newH); svg.setAttribute('viewBox', `0 0 ${CW} ${newH}`);
+    wrap.dataset.h = newH;
+  }
+  const bg = svg.querySelector('#barbg rect');
+  if (bg){ bg.setAttribute('height', barH); }
+  const ic = svg.querySelector('#baricon');
+  if (ic){ ic.setAttribute('transform', `translate(0,${dy / 2})`); }
+
+  // 逐个标签定位 + 隐藏行尾箭头
+  const tagGroups = [...svg.querySelectorAll('g.tag')];
+  const slotByIdx = SLOTS.filter(s => s.kind === 'tag');
+  lines.forEach((line, li) => {
+    const lw = line.reduce((a, i) => a + ws[i], 0) + arrow * (line.length - 1);
+    let tx = TAGL.area0 + (areaW - lw) / 2;
+    const ty = barY + TAGL.bar_pad + li * lineH;
+    line.forEach((i, k) => {
+      const g = tagGroups[i];
+      const rect = g.querySelector('rect');
+      rect.setAttribute('x', tx); rect.setAttribute('y', ty);
+      rect.setAttribute('width', ws[i]); rect.setAttribute('height', TAGL.tag_h);
+      g.querySelector('g.tagarrow').setAttribute('display', k === line.length - 1 ? 'none' : '');
+      const s = slotByIdx[i];
+      s.box.x = tx; s.box.y = ty; s.box.w = ws[i]; s.box.h = TAGL.tag_h;
+      s.maxWidth = Math.max(10, ws[i] - 8);
+      s._line = li;
+      const sg = svg.querySelector(`[data-slot="${CSS.escape(s.id)}"]`);
+      if (sg){
+        sg.setAttribute('data-box', `${tx},${ty},${ws[i]},${TAGL.tag_h}`);
+        sg.setAttribute('data-maxw', s.maxWidth);
+        const t = sg.querySelector('text');
+        if (t){ t.setAttribute('x', tx + ws[i] / 2); t.setAttribute('y', ty + TAGL.tag_h / 2 + font * 0.34); }
+      }
+      tx += ws[i] + arrow;
+    });
+  });
+
+  // 横条标题块跟着竖直居中；图注跟着下移
+  const btop = barY + (barH - (24 + 3 + 17)) / 2;
+  for (const s of SLOTS){
+    if (s.id === 'bar.title' || s.id === 'bar.en'){
+      const y = s.id === 'bar.title' ? btop : btop + 27;
+      s.box.y = y;
+      const sg = svg.querySelector(`[data-slot="${CSS.escape(s.id)}"]`);
+      if (sg){
+        sg.setAttribute('data-box', `${s.box.x},${y},${s.box.w},${s.box.h}`);
+        const t = sg.querySelector('text');
+        if (t) t.setAttribute('y', y + s.box.h / 2 + s.size * 0.34);
+      }
+    } else if (s.id === 'caption' && dy > 0){
+      const y = s.box.y + dy;
+      s.box.y = y;
+      const sg = svg.querySelector(`[data-slot="${CSS.escape(s.id)}"]`);
+      if (sg){
+        sg.setAttribute('data-box', `${s.box.x},${y},${s.box.w},${s.box.h}`);
+        const t = sg.querySelector('text');
+        if (t) t.setAttribute('y', y + s.box.h / 2 + s.size * 0.34);
+      }
+    }
+  }
+  TAGL.bar_h = barH;
+}
+
+// ---- 导出
+function currentSpec(){
+  const d = JSON.parse(JSON.stringify(SPEC));
+  const set = (path, val) => {
+    let o = d;
+    for (let i = 0; i < path.length - 1; i++) o = o[path[i]];
+    o[path[path.length - 1]] = val;
+  };
+  for (const s of SLOTS){
+    if (!s.path || !s.path.length) continue;
+    set(s.path, s.text);
+  }
+  return d;
+}
+function currentSvg(){
+  const clone = layer().firstElementChild.cloneNode(true);
+  clone.querySelectorAll('g.tagarrow').forEach(g => g.remove());
+  clone.querySelectorAll('g.tag').forEach(g => { while (g.firstChild) g.parentNode.insertBefore(g.firstChild, g); g.remove(); });
+  clone.querySelectorAll('g#barbg, g#baricon').forEach(g => { while (g.firstChild) g.parentNode.insertBefore(g.firstChild, g); g.remove(); });
+  clone.querySelectorAll('[data-slot]').forEach(g => {
+    const t = g.querySelector('text');
+    if (!t) { g.remove(); return; }
+    const g2 = document.createElementNS(NS,'g');
+    g2.appendChild(t.cloneNode(true));
+    g.replaceWith(g2);
+  });
+  const H = parseFloat(wrap.dataset.h || CH);
+  clone.setAttribute('width', CW); clone.setAttribute('height', H);
+  clone.setAttribute('viewBox', `0 0 ${CW} ${H}`);
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
+}
+function dl(name, blob){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.getElementById('dl-svg').onclick = () => dl('roadmap.svg', new Blob([currentSvg()], {type:'image/svg+xml'}));
+document.getElementById('dl-json').onclick = () => dl('roadmap-spec.json', new Blob([JSON.stringify(currentSpec(), null, 1)], {type:'application/json'}));
+document.getElementById('dl-png').onclick = () => {
+  const svg = currentSvg();
+  const img = new Image();
+  const k = 2;
+  const H = parseFloat(wrap.dataset.h || CH);
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = CW * k; c.height = H * k;
+    const g = c.getContext('2d');
+    const d = document.getElementById('theme').checked;
+    g.fillStyle = d ? '#0b1220' : '#ffffff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    c.toBlob(b => dl('roadmap@2x.png', b), 'image/png');
+  };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+};
+document.getElementById('copy-json').onclick = async () => {
+  await navigator.clipboard.writeText(JSON.stringify(currentSpec(), null, 1));
+  const b = document.getElementById('copy-json'); const o = b.textContent;
+  b.textContent = '已复制'; setTimeout(() => b.textContent = o, 1200);
+};
+document.getElementById('fill').onclick = () => {
+  const ex = window.__EXAMPLE__ || null;
+  for (const s of SLOTS) if (ex && ex[s.id]) commit(s, ex[s.id]);
+};
+document.getElementById('clear').onclick = () => { for (const s of SLOTS) commit(s, ''); };
+document.getElementById('theme').onchange = syncTheme;
+document.getElementById('showports').onchange = rebuild;
+document.getElementById('onlyempty').onchange = applyOnlyEmpty;
+addEventListener('resize', () => { fit(); rebuild(); });
+
+syncTheme();
+fit();
+rebuild();
+
+// 对外接口：嵌入方可用 window.__KIT__ 驱动填字器（读输入口、填值、导出）
+window.__KIT__ = { SLOTS, SPEC, commit, currentSpec, currentSvg, relayoutTags,
+                   rebuild, fit, updateNote, updateProg, applyOnlyEmpty,
+                   get layer() { return layer(); } };
+</script>
+</body>
+</html>

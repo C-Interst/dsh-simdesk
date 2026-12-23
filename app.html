@@ -81,7 +81,7 @@
   <div class="modal-body" id="brief-body"></div>
 </div></div>
 <div class="modal" id="adv-modal" hidden><div class="modal-bg" data-close-adv="1"></div><div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="adv-title">
-  <div class="modal-head"><b id="adv-title">AI 参谋 · 研判详情</b><span class="spacer"></span><button class="btn" type="button" id="adv-export-md">导出 MD</button><button class="btn" type="button" id="adv-export-docx">导出 Word</button><button class="btn" type="button" id="adv-print">打印/PDF</button><button class="btn" type="button" id="adv-close">关闭</button></div>
+  <div class="modal-head"><b id="adv-title">AI 参谋 · 研判详情</b><span class="spacer"></span><button class="btn" type="button" id="adv-roadmap-btn" title="由 AI 参谋 state 确定性生成研究路线图（roadmap_kit）">研究路线图</button><button class="btn" type="button" id="adv-export-md">导出 MD</button><button class="btn" type="button" id="adv-export-docx">导出 Word</button><button class="btn" type="button" id="adv-print">打印/PDF</button><button class="btn" type="button" id="adv-close">关闭</button></div>
   <div class="modal-body" id="adv-body"></div>
 </div></div>
 <div class="modal" id="adv-map-modal" hidden><div class="modal-bg" data-close-map="1"></div><div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="adv-map-title" style="width:min(1360px,96vw)">
@@ -686,11 +686,14 @@
       h += '<div class="adv-verdict"><span class="chip ' + (st === 'accepted' ? 'ok' : (st === 'rejected' ? 'bad' : '')) + '">' + esc(st) + '</span> ' + esc((a.verdict && a.verdict.summary) || '') + '</div>';
       h += '<div class="adv-meta">研判于 ' + esc(String(a.at || '').replace('T', ' ').slice(0, 19)) + ' · 置信度 ' + esc((a.verdict && a.verdict.confidence) || '—') + ' · 发现 ' + ((a.findings || []).length) + ' 条 · 建议 ' + ((a.recommendations || []).length) + ' 条' + (s.stale ? ' · <span class="adv-stale">已过期（看板状态已变）</span>' : '') + '</div>';
     } else h += '<div class="adv-meta">尚无研判。</div>';
+    var rm = s.roadmap;
+    if (rm && rm.ok) h += '<div class="adv-meta">上次路线图：填字 ' + (rm.filled || 0) + '/' + (rm.total || 0) + ' · ' + esc(String(rm.at || '').replace('T', ' ').slice(0, 16)) + (rm.stale ? ' · <span class="adv-stale">过期（数据已变）</span>' : '') + '</div>';
     h += '<div class="adv-acts">'
       + '<button class="btn" type="button" data-adv="task"' + (s.busy ? ' disabled' : '') + '>' + (s.task ? '重建任务卡/变量' : '生成任务卡与变量') + '</button>'
       + '<button class="btn primary" type="button" data-adv="analyze"' + (s.busy ? ' disabled' : '') + '>研判</button>'
       + ((s.task || a) ? '<button class="btn" type="button" data-adv="detail">详情 / 历史</button>' : '')
       + (s.mindmap ? '<button class="btn" type="button" data-adv="mindmap">思维导图</button>' : '')
+      + ((s.task || a) ? '<button class="btn" type="button" data-adv="roadmap">研究路线图</button>' : '')
       + '</div>';
     box.innerHTML = h;
     Array.prototype.forEach.call(box.querySelectorAll('[data-adv]'), function (b) {
@@ -698,6 +701,7 @@
         var act = b.getAttribute('data-adv');
         if (act === 'detail') { openAdvDetail(); return; }
         if (act === 'mindmap') { openAdvMindmap(); return; }
+        if (act === 'roadmap') { openAdvRoadmap(); return; }
         advRun(CURRENT, act);
       });
     });
@@ -1089,23 +1093,46 @@
     } catch (e) { toast('打印失败：' + e.message, 'bad'); }
   }
   function closeAdv() { var m = $('#adv-modal'); if (m) m.hidden = true; syncModalOpen(); }
+  var ADV_MAP_SUFFIX = '-mindmap.svg';
   function openAdvMindmap() {
+    ADV_MAP_SUFFIX = '-mindmap.svg';
     var s = ADVISOR[CURRENT];
     if (!s || !s.mindmap) { toast('暂无思维导图（先生成任务卡或研判）', 'bad'); return; }
     $('#adv-map-title').textContent = 'AI 参谋 · 思维导图 · ' + CURRENT;
     $('#adv-map-body').innerHTML = '<div class="adv-map-wrap">' + s.mindmap + '</div>';
     $('#adv-map-modal').hidden = false;
     syncModalOpen();
-    var ex = $('#adv-map-svg');
-    if (ex) ex.onclick = function () {
-      var svg = $('#adv-map-body svg'); if (!svg) return;
-      var xml = '<?xml version="1.0" encoding="UTF-8"?>' + svg.outerHTML;
-      var blob = new Blob([xml], { type: 'image/svg+xml' }); var url = URL.createObjectURL(blob);
-      var a = document.createElement('a'); a.href = url; a.download = (CURRENT || 'mindmap') + '-mindmap.svg'; a.click();
-      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    };
+  }
+  // 宽弹层的「导出 SVG」统一绑定一次（思维导图 / 研究路线图共用；不再在 openAdvMindmap 里挂 onclick，否则直接开路线图时按钮没处理器）
+  function advMapExport() {
+    var svg = $('#adv-map-body svg'); if (!svg) return;
+    var xml = '<?xml version="1.0" encoding="UTF-8"?>' + svg.outerHTML;
+    var blob = new Blob([xml], { type: 'image/svg+xml' }); var url = URL.createObjectURL(blob);
+    var a = document.createElement('a'); a.href = url; a.download = (CURRENT || 'adv') + (ADV_MAP_SUFFIX || '-mindmap.svg'); a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
   function closeAdvMindmap() { var m = $('#adv-map-modal'); if (m) m.hidden = true; syncModalOpen(); }
+  function openAdvRoadmap() {
+    if (!CURRENT) return;
+    var kase = CURRENT;
+    var s0 = ADVISOR[kase] || {};
+    if (!s0.task && !s0.advice) { toast('先生成任务卡或研判，再出研究路线图', 'bad'); return; }
+    toast('正在生成研究路线图（约 3–5 秒）…', '');
+    post('advisor/roadmap', { case: kase, theme: 'light' }).then(function (j) {
+      if (!j || !j.ok) throw new Error((j && j.error) || '生成失败');
+      ADVISOR[kase] = ADVISOR[kase] || { ok: true };
+      ADVISOR[kase].roadmap = { ok: true, at: j.at, filled: j.filled, total: j.total, overflow: j.overflow, files: j.files, cached: !!j.cached };
+      ADVISOR[kase].roadmapSvg = j.svg;
+      if (CURRENT === kase) renderAdvisorBlock();
+      $('#adv-map-title').textContent = 'AI 参谋 · 研究路线图 · ' + kase;
+      var meta = '填字 ' + (j.filled || 0) + '/' + (j.total || 0) + (j.overflow ? ' · 溢出 ' + j.overflow : '') + ' · 生成于 ' + String(j.at || '').replace('T', ' ').slice(0, 19) + (j.cached ? ' · 缓存命中' : '') + ' · 可在填字器里细改后重渲染';
+      $('#adv-map-body').innerHTML = '<div class="adv-map-wrap">' + j.svg + '</div><div class="sline sm" style="margin-top:6px">' + esc(meta) + '</div>';
+      ADV_MAP_SUFFIX = '-roadmap.svg';
+      $('#adv-map-modal').hidden = false;
+      syncModalOpen();
+      toast('研究路线图已生成（填字 ' + (j.filled || 0) + '/' + (j.total || 0) + '）', 'ok');
+    }).catch(function (e) { toast('路线图生成失败：' + e.message, 'bad'); });
+  }
 
   // ---------- AI 全局研判卡 + 研判弹层轮询（M2/M3/M4） ----------
   var ADV_GLOBAL = null, ADV_GLOBAL_POLL = null;
@@ -1534,6 +1561,8 @@
     try { advDownload(advDocxBytes(s), (CURRENT || 'report') + '-advice-' + ((s.advice && s.advice.id) || 'report') + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'); toast('已导出 Word（.docx）', 'ok'); } catch (e) { toast('导出 Word 失败：' + e.message, 'bad'); }
   });
   var advPrintBtn = $('#adv-print'); if (advPrintBtn) advPrintBtn.addEventListener('click', advPrintReport);
+  var advRoadmapBtn = $('#adv-roadmap-btn'); if (advRoadmapBtn) advRoadmapBtn.addEventListener('click', openAdvRoadmap);
+  var advMapSvgBtn = $('#adv-map-svg'); if (advMapSvgBtn) advMapSvgBtn.addEventListener('click', advMapExport);
   var advModalEl = $('#adv-modal'); if (advModalEl) advModalEl.addEventListener('click', function (ev) { if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-close-adv') === '1') closeAdv(); });
   var advMapClose = $('#adv-map-close'); if (advMapClose) advMapClose.addEventListener('click', closeAdvMindmap);
   var advMapModalEl = $('#adv-map-modal'); if (advMapModalEl) advMapModalEl.addEventListener('click', function (ev) { if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-close-map') === '1') closeAdvMindmap(); });

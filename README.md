@@ -198,6 +198,7 @@ tar -xzf dsh-simdesk-0.3.0.tgz     # 解压出 package/ 目录，即插件目录
 | POST | `/advisor/apply` | `{case, adviceId, part}` 应用 AI 的 watchUpdates / taskUpdates 修订 |
 | POST | `/advisor/redteam` | `{case, adviceId}` 红队复核 |
 | POST | `/advisor/ask` | `{case, adviceId, question}` 多轮追问（回答追加到 advice.followups） |
+| POST | `/advisor/roadmap` | `{case, theme?}` 由 AI 参谋 state 确定性生成 1600×1000「研究路线图」（调 `<root>/roadmap/roadmap_kit.py` autofill+render，落盘 `var/simdesk/roadmap/<case>.{spec.json,svg,png}`，返回 SVG + 填字报告；缺 kit 时 fail-soft） |
 
 ## launchers.json 格式
 
@@ -247,6 +248,7 @@ standalone 模式没有 DSH 的默认模型注入，AI 路线 / AI brief 只走�
 - 受限沙箱里子进程写 `var/simdesk` 可能被拒；用 DSH 宿主，或设 `SIMDESK_DATA_DIR` 指向可写目录。
 - 作业同 solver 串行；COMSOL `start_session` 吃内存（约 0.6–1.6 GB），Fluent 跑着时不要点。
 - **AI 参谋**：需要 DSH 活动会话（父会话）才能起子代理；没有 subagents 时回退单次 LLM（无工具/无 MCP 读数，会标注）。子代理继承父会话工具权限，「只读」是提示词约束而非硬隔离。每次研判约 1–4 分钟、耗 token；自动触发有 10 分钟/线与 6 次/小时上限，可用 `SIMDESK_ADVISOR_AUTO=0` 关闭。追问回答可能带模型思考前缀（原样保留）。发布包不含本机 `var/simdesk/advisor` 数据。
+- **研究路线图**（`POST /advisor/roadmap`）查找 `<root>/roadmap/roadmap_kit.py`，找不到回退到插件目录内置的 `roadmap/roadmap_kit.py`（发布包已内置 roadmap_kit，带 --report json / autofill / validate）；仍需 python 环境带 Pillow + matplotlib 与微软雅黑字体，缺则按钮 fail-soft 报错。单次生成约 2–5 s，按「state 文件 size+mtime + kit + theme」缓存：重复点同一条线直接命中缓存（返回 `cached:true`，可用 `force:true` 强制重出）。产物写入 `var/simdesk/roadmap/<case>[ -dark].{spec.json,svg,png,info.json}`；`GET /advisor/state?case=` 的 `roadmap` 字段带上次生成信息与 `stale`（数据变过为 true）；图上的日期是生成日期（不是研判日期）。
 
 ## 隐私与安全
 

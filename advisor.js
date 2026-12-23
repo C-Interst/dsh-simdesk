@@ -1,12 +1,16 @@
 // advisor.js — SIM-DESK「AI 参谋」：任务卡 + 关键变量表 + 研判与建议 + 学术表述规范 + 存储/运行器。
 // 分工：本文件 = prompt 构造 / JSON 解析与校验 / 存储 / 运行编排（注入 startAgent）；
 //       advisor-monitor.js = 确定性监控（变量取值/阈值/事件/指纹），不依赖 DSH / 网络。
-import { readFileSync, mkdirSync, writeFileSync, appendFileSync, readdirSync, renameSync } from 'node:fs'
-import { join, basename } from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { readFileSync, mkdirSync, writeFileSync, appendFileSync, readdirSync, renameSync, existsSync, openSync, closeSync, rmSync, statSync } from 'node:fs'
+import { join, basename, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { spawn } from 'node:child_process'
+import { randomBytes, createHash } from 'node:crypto'
 import { evaluateWatch, computeFingerprint, chipsFromWatch } from './advisor-monitor.js'
 import { svgVariables, svgSeries, svgCredibility } from './adv-charts.js'
 import { svgMindmap } from './adv-mindmap.js'
+
+const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url))
 
 export const ADVISOR_PROMPT_VERSION = 'advisor-v2'
 export const ADVISOR_KINDS = ['task', 'analyze', 'all']
@@ -1092,7 +1096,116 @@ export function createAdvisor(options = {}) {
       anyBusy: running ? { ...running } : null,
       fingerprint: fp,
       stale: Boolean(latest && latest.fingerprint && fp && latest.fingerprint !== fp),
+      roadmap: stateRoadmap(kase),
     }
+  }
+
+  function stateRoadmap(kase) {
+    const info = readJson(join(dataDir, 'roadmap', kase + '.info.json'), null)
+    if (!info) return null
+    const kit = roadmapKit()
+    if (kit && info.key) { try { info.stale = info.key !== roadmapKey(kase, info.theme || 'light', kit) } catch {} }
+    return info
+  }
+
+  // ---------- 研究路线图（roadmap_kit 的 autofill + render；确定性渲染，C5 与 kit 共用 spec 字段） ----------
+  // 由 state（advisor 的 tasks/watch/advice）确定性映射成 spec.json 再出 SVG/PNG；不编造、缺字段留虚线口。
+  // kit 查找顺序：<root>/roadmap/roadmap_kit.py（工作区自带）→ <插件目录>/roadmap/roadmap_kit.py（发布包内置）；
+  // python 用 core.python（需带 matplotlib/Pillow）；缺则 fail-soft。结果按「输入文件 size+mtime + kit + theme」key 缓存。
+  let roadmapChain = Promise.resolve()
+  function runKitPy(args, cwd, timeoutMs) {
+    return new Promise((resolve) => {
+      const scratch = (core && core.scratchDir) || dataDir
+      try { mkdirSync(scratch, { recursive: true }) } catch {}
+      const outFile = join(scratch, '_rm_' + process.pid + '_' + Math.random().toString(36).slice(2, 8) + '.txt')
+      let fd = null
+      try { fd = openSync(outFile, 'w') } catch (err) { return resolve({ code: -1, out: '', error: String(err && err.message || err) }) }
+      let settled = false
+      const done = (v) => {
+        if (settled) return
+        settled = true
+        try { closeSync(fd) } catch {}
+        let out = ''
+        try { out = readFileSync(outFile, 'utf8') } catch {}
+        try { rmSync(outFile, { force: true }) } catch {}
+        resolve({ ...v, out })
+      }
+      let child = null
+      try { child = spawn(pythonBin(), args, { cwd: cwd || root, windowsHide: true, stdio: ['ignore', fd, fd] }) } catch (err) { return done({ code: -1, error: String(err && err.message || err) }) }
+      const timer = setTimeout(() => { try { child.kill() } catch {} ; done({ code: -2, error: 'roadmap_kit 超时 ' + timeoutMs + ' ms' }) }, timeoutMs)
+      child.on('error', (err) => { clearTimeout(timer); done({ code: -1, error: String(err && err.message || err) }) })
+      child.on('close', (code) => { clearTimeout(timer); done({ code: typeof code === 'number' ? code : -1 }) })
+    })
+  }
+  function pythonBin() { return (core && core.python) || options.python || 'python' }
+  function parseLastJson(text) {
+    const lines = String(text || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try { const j = JSON.parse(lines[i]); if (j && typeof j === 'object') return j } catch {}
+    }
+    return null
+  }
+  function roadmapKit() {
+    const cands = []
+    if (root) cands.push(join(root, 'roadmap', 'roadmap_kit.py'))
+    cands.push(join(PLUGIN_DIR, 'roadmap', 'roadmap_kit.py'))
+    for (const c of cands) if (existsSync(c)) return c
+    return null
+  }
+  function roadmapKey(kase, theme, kit) {
+    const parts = [kit, theme, 'rm-v1']
+    const files = [join(dirs.tasks, kase + '.json'), join(dirs.watch, kase + '.json'), join(dirs.advice, kase + '.jsonl'), join(dirname(kit), 'roadmap_autofill.py')]
+    for (const f of files) {
+      try { const st = statSync(f); parts.push(Number(st.size) + ':' + Math.floor(Number(st.mtimeMs))) } catch { parts.push('missing') }
+    }
+    return createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16)
+  }
+  function roadmap(kase, opts = {}) {
+    if (!root) return Promise.resolve({ ok: false, error: '未配置工作区根目录（config.root / SIMDESK_ROOT）' })
+    if (badCase(kase)) return Promise.resolve({ ok: false, error: 'bad case' })
+    const kit = roadmapKit()
+    if (!kit) return Promise.resolve({ ok: false, error: '未找到 roadmap_kit.py（<root>/roadmap 与插件内置 roadmap 都没有）' })
+    const kitDir = dirname(kit)
+    const outDir = join(dataDir, 'roadmap')
+    try { mkdirSync(outDir, { recursive: true }) } catch {}
+    const theme = opts.theme === 'dark' ? 'dark' : 'light'
+    const suffix = theme === 'dark' ? '-dark' : ''
+    const job = roadmapChain.then(async () => {
+      const specPath = join(outDir, kase + '.spec.json')
+      const base = join(outDir, kase + suffix)
+      const infoPath = join(outDir, kase + suffix + '.info.json')
+      const key = roadmapKey(kase, theme, kit)
+      const prev = readJson(infoPath, null)
+      if (!opts.force && prev && prev.ok && prev.key === key && prev.files && existsSync(prev.files.svg) && existsSync(prev.files.spec)) {
+        let svg = ''
+        try { svg = readFileSync(prev.files.svg, 'utf8') } catch {}
+        if (svg) return { ...prev, svg, cached: true }
+      }
+      const a1 = await runKitPy([kit, 'autofill', '--case', kase, '--root', root, '--out', specPath, '--now', nowFn(), '--report', 'json'], kitDir, 60000)
+      const auto = parseLastJson(a1.out)
+      if (a1.code !== 0) return { ok: false, error: 'autofill 失败（退出码 ' + a1.code + '）：' + String(a1.out || a1.error || '').trim().slice(-300) }
+      const a2 = await runKitPy([kit, 'render', specPath, '--out', base, '--theme', theme, '--dpi', '150', '--report', 'json'], kitDir, 90000)
+      const ren = parseLastJson(a2.out)
+      if (a2.code !== 0) return { ok: false, error: 'render 失败（退出码 ' + a2.code + '）：' + String(a2.out || a2.error || '').trim().slice(-300) }
+      let svg = ''
+      try { svg = readFileSync(base + '.svg', 'utf8') } catch {}
+      if (!svg) return { ok: false, error: 'render 结束但没有读到 SVG（' + base + '.svg）' }
+      const rep = (ren && ren.report) || {}
+      const filled = (auto && typeof auto.filled === 'number') ? auto.filled : (rep.filled || 0)
+      const total = (auto && typeof auto.total === 'number') ? auto.total : (rep.total || 0)
+      const info = {
+        ok: true, case: kase, at: nowFn(), theme, key, filled, total,
+        emptySlots: (auto && auto.emptySlots) || [],
+        overflow: (rep.overflow || []).length,
+        warnings: (auto && auto.warnings) || [],
+        files: { spec: specPath, svg: base + '.svg', png: base + '.png' },
+        report: { filled, total, empty: Math.max(0, total - filled), overflow: rep.overflow || [], canvasHeight: rep.canvasHeight || null, canvasWidth: rep.canvasWidth || null },
+      }
+      try { writeFileSync(infoPath, JSON.stringify(info, null, 1), 'utf8') } catch {}
+      return { ...info, svg, cached: false }
+    }).catch((err) => ({ ok: false, error: String(err && err.message || err) }))
+    roadmapChain = job.then(() => {}, () => {})
+    return job
   }
 
   async function summaries(boardArg) {
@@ -1117,7 +1230,7 @@ export function createAdvisor(options = {}) {
   }
 
   return {
-    run, state, feedback, monitorTick, summaries, listRuns: (k) => listRuns(k).slice(0, 30),
+    run, state, feedback, monitorTick, summaries, listRuns: (k) => listRuns(k).slice(0, 30), roadmap,
     runGlobal, globalState, applyUpdates, runRedTeam, ask, stats,
     _internal: { readTask, readWatch, readAdvice, readEvents, listCases, readGlobal },
   }
