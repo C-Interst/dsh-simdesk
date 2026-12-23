@@ -1153,12 +1153,23 @@ export function createAdvisor(options = {}) {
     return null
   }
   function roadmapKey(kase, theme, kit) {
-    const parts = [kit, theme, 'rm-v1']
-    const files = [join(dirs.tasks, kase + '.json'), join(dirs.watch, kase + '.json'), join(dirs.advice, kase + '.jsonl'), join(dirname(kit), 'roadmap_autofill.py')]
-    for (const f of files) {
-      try { const st = statSync(f); parts.push(Number(st.size) + ':' + Math.floor(Number(st.mtimeMs))) } catch { parts.push('missing') }
+    // key = 图上真正用到的内容：task 全文 + watch 变量（不落 updatedAt）+ 最新 advice 的 id + kit/autofill 的 size+mtime + theme
+    // 不用文件 mtime：monitorTick 每 45 s 重写 watch 的 updatedAt，会让 mtime 变但图没变 → 误失效
+    const rmBase = join(root, 'var', 'simdesk', 'advisor')
+    const task = readJson(join(rmBase, 'tasks', kase + '.json'), null)
+    const watch = readJson(join(rmBase, 'watch', kase + '.json'), null)
+    let advice = null
+    try {
+      const lines = readFileSync(join(rmBase, 'advice', kase + '.jsonl'), 'utf8').split(/\r?\n/).filter(Boolean)
+      if (lines.length) advice = JSON.parse(lines[lines.length - 1])
+    } catch {}
+    const statSig = (f) => { try { const st = statSync(f); return Number(st.size) + ':' + Math.floor(Number(st.mtimeMs)) } catch { return 'missing' } }
+    const vars = ((watch && watch.variables) || []).map((v) => ({ id: v.id, name: v.name, kind: v.kind, unit: v.unit, source: v.source, value: v.value, status: v.status, threshold: v.threshold, reference: v.reference, why: v.why }))
+    const obj = {
+      v: 'rm-v2', theme, kit: basename(kit), kitStat: statSig(kit), autoStat: statSig(join(dirname(kit), 'roadmap_autofill.py')),
+      task, watchVars: vars, adviceId: advice && advice.id, adviceAt: advice && advice.at,
     }
-    return createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16)
+    return createHash('sha1').update(JSON.stringify(obj)).digest('hex').slice(0, 16)
   }
   function roadmap(kase, opts = {}) {
     if (!root) return Promise.resolve({ ok: false, error: '未配置工作区根目录（config.root / SIMDESK_ROOT）' })
