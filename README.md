@@ -62,8 +62,8 @@ node standalone.mjs 8765 --root examples/demo-workspace
 ### 3) 解压 tgz
 
 ```bash
-npm pack dist/dsh-simdesk          # 得到 dsh-simdesk-0.3.0.tgz
-tar -xzf dsh-simdesk-0.3.0.tgz     # 解压出 package/ 目录，即插件目录
+npm pack dist/dsh-simdesk          # 得到 dsh-simdesk-0.4.0.tgz
+tar -xzf dsh-simdesk-0.4.0.tgz     # 解压出 package/ 目录，即插件目录
 ```
 
 把解压出来的目录放到任意位置，然后按方式 2 在 profile 里写 `file:<解压目录>` 并登记 bundle（或 `npm install <tgz>` 后按 npm 包方式登记）。

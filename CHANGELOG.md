@@ -2,7 +2,7 @@
 
 本文件记录 dsh-simdesk 的版本变更。版本号遵循语义化版本（SemVer）。
 
-## 0.4.0 — 2026-12-22
+## 0.4.0 — 2026-12-23
 
 ### AI 参谋（M1–M4）
 - 新增 **AI 参谋**（DSH 子代理，ctx.get('subagents').startActivation，delivery:'caller'）：任务卡（goal/doneCriteria/physics/knownIssues）、关键变量表（solver/board/csv/runjson/mcp/manual 数据源 + 阈值 + 事件 + 状态指纹）、研判与建议（observations/inferences/findings/recommendations，学术表述规范 + 引用 + quality 检查）。新文件 advisor.js、advisor-monitor.js、adv-charts.js。
@@ -14,7 +14,15 @@
 - 报告式增强（advisor-v2）：advice 增 executiveSummary / keyMetrics / suggestedQuestions / sinceLast；弹层研判置顶（结论 → 执行摘要 → 关键数字卡 → 背景材料 → 证据与细节），追问 chips、「导出报告 (MD)」、meta 行（引用来源数/发现/建议/触发/过期）。
 - 新接口：GET /api/simdesk/advisor/state(?case=)、/advisor/runs；POST /api/simdesk/advisor/run、/feedback、/global、/apply、/redteam、/ask。
 - 修复：core.js 的 MCP 桥 python 解析（mcpPython 用 config.python/解析后的 python，不再退回 PATH 上的 python）。
-- 新增 selftest：advisor-test.mjs（89）、adv-charts-test.mjs（24）、advisor-exam.mjs（历史考卷，4 PASS）。
+- 新增 selftest：advisor-test.mjs（92）、adv-charts-test.mjs（24）、adv-mindmap-test.mjs（15）、advisor-exam.mjs（历史考卷，4 PASS）。
+
+### 研究路线图（roadmap_kit，2026-12-23）
+- 新增 `roadmap/` 模块（Python，确定性渲染 1600×1000 申请书风格「研究技术路线图」）：`roadmap_kit.py` 子命令 blank / render / slots / new / **autofill**（AI 参谋 state → spec.json，缺字段留空不编造）/ **validate**（`--strict` 必填 + 溢出 → 退出码 2）；`--report json`；网页填字器 `kit/template.editor.html`（顶栏「已填 X / 共 Y 个输入口」+「只看空输入口」，导出 SVG/PNG/JSON）；方案 B 提示词 `roadmap_spec_prompt.md`。
+- 插件接入：`POST /api/simdesk/advisor/roadmap {case, theme?, force?}` —— 调 roadmap_kit autofill + render，落盘 `var/simdesk/roadmap/<case>.{spec.json,svg,png,info.json}`；按内容 key 缓存（`cached:true`）、`force:true` 重出；kit 先找 `<root>/roadmap/roadmap_kit.py`，找不到回退插件内置 `roadmap/`。
+- UI：AI 参谋块与详情弹层「研究路线图」按钮 → 宽弹层展示 SVG + 导出 SVG + 「重新生成」（force）+ 在途锁（连点不重复请求）；块内显示「上次路线图：填字 X/Y · 时间 · 过期」。`GET /advisor/state?case=` 增 `roadmap` / `roadmapDark`（含 `stale`）。
+- 发布包内置 `roadmap/{roadmap_kit.py, roadmap_autofill.py, roadmap_editor.tpl.html, roadmap_spec_prompt.md}`；`release-test` 增相应断言并把个人痕迹扫描扩展到 `.py`。
+- 新增 selftest：`advisor-roadmap-test.mjs`（28）、`selftest_autofill.py`（61）、`selftest_editor.js`（含 C3 断言）。
+- 修复：路线图宽弹层「导出 SVG」在直接打开路线图时无处理器（改为全局 `advMapExport` 绑定）；`advisor.roadmap` 空 root / 非法 case 守卫；autofill 日期改取生成日（`--now`）；`validate --strict` 增卡片 title 必填（`missingCards`）/ en 空警告。
 
 ## 0.3.0 — 2026-12-20
 
