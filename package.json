@@ -60,5 +60,13 @@
       "platform": "web",
       "inject": []
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/C-Interst/dsh-simdesk.git"
+  },
+  "homepage": "https://github.com/C-Interst/dsh-simdesk#readme",
+  "bugs": {
+    "url": "https://github.com/C-Interst/dsh-simdesk/issues"
   }
 }
