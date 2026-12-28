@@ -1,6 +1,6 @@
 # 我给 CFD 复现配了个「AI 参谋」：它没有夸我跑通了，反而指出了几个差点被我写进结论的问题
 
-> 一篇可以直接发的案例帖草稿（知乎 / 小红书 / 公众号均可）。文中两条真实复现线以「线 A」「线 B」代称；截图来自真实运行。
+> 一篇可以直接发的案例帖草稿（知乎 / 小红书 / 公众号均可）。文中两条真实复现线以「线 A」「线 B」代称；截图来自真实运行。English version: [case-study-20261228-en.md](case-study-20261228-en.md)。
 > 发布时可按需换成真实算例名。项目：SIM-DESK（DSH 插件），MIT，GitHub https://github.com/C-Interst/dsh-simdesk ，npm `dsh-simdesk`。
 
 ---
