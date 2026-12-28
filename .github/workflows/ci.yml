@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: smoke (node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Syntax check (node --check)
+        run: |
+          for f in index.js client.js core.js routes.js advisor.js advisor-monitor.js adv-charts.js adv-mindmap.js suggest.js briefs.js local-data.js standalone.mjs; do
+            node --check "$f"
+          done
+          echo "syntax ok"
+      - name: Module load (ESM imports, no DSH runtime needed)
+        run: |
+          node --input-type=module -e "for (const m of ['./core.js','./routes.js','./advisor.js','./advisor-monitor.js','./adv-charts.js','./adv-mindmap.js','./suggest.js','./briefs.js','./local-data.js']) await import(m); console.log('imports ok')"
+      - name: Python syntax (roadmap kit)
+        run: python -m py_compile roadmap/roadmap_kit.py roadmap/roadmap_autofill.py
+      - name: Standalone demo smoke (loopback HTTP)
+        env:
+          SIMDESK_PY: python
+        run: |
+          node standalone.mjs 18799 --root "$PWD/examples/demo-workspace" > /tmp/simdesk.log 2>&1 &
+          echo $! > /tmp/simdesk.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18799/api/simdesk/app > /dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          cat /tmp/simdesk.log
+          curl -fsS http://127.0.0.1:18799/api/simdesk/app -o /tmp/app.html
+          grep -q "SIM-DESK" /tmp/app.html && echo "app html ok ($(wc -c < /tmp/app.html) bytes)"
+          curl -fsS http://127.0.0.1:18799/api/simdesk/app.css -o /tmp/app.css
+          test -s /tmp/app.css && echo "app.css ok"
+          curl -fsS http://127.0.0.1:18799/api/simdesk/env -o /tmp/env.json
+          node -e "const j=JSON.parse(require('fs').readFileSync('/tmp/env.json','utf8')); if(!j.env||!j.env.ok){console.error('env not ok: '+JSON.stringify(j.env&&j.env.failed)); process.exit(1)} console.log('env ok, checks:', j.env.checks.length)"
+          curl -fsS http://127.0.0.1:18799/api/simdesk/overview -o /tmp/overview.json
+          node -e "const j=JSON.parse(require('fs').readFileSync('/tmp/overview.json','utf8')); if(!j.ok||!j.data||!Array.isArray(j.data.projects)||j.data.projects.length<2){console.error(JSON.stringify(j).slice(0,300)); process.exit(1)} console.log('overview ok, projects:', j.data.projects.length)"
+          curl -fsS http://127.0.0.1:18799/api/simdesk/solver -o /tmp/solver.json
+          node -e "const j=JSON.parse(require('fs').readFileSync('/tmp/solver.json','utf8')); if(!j.ok||!j.solverSummary){console.error(JSON.stringify(j).slice(0,300)); process.exit(1)} console.log('solver ok, active:', j.solverSummary.active)"
+          curl -fsS "http://127.0.0.1:18799/api/simdesk/gates?case=DemoCase_A" -o /tmp/gates.json
+          node -e "const j=JSON.parse(require('fs').readFileSync('/tmp/gates.json','utf8')); if(!j.ok||!j.text){console.error(JSON.stringify(j).slice(0,300)); process.exit(1)} console.log('gates ok, bytes:', j.text.length)"
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:18799/api/simdesk/nope); test "$code" = "404" && echo "404 path ok"
+          kill "$(cat /tmp/simdesk.pid)" || true
+      - name: Stop server on failure
+        if: failure()
+        run: kill "$(cat /tmp/simdesk.pid)" 2>/dev/null || true

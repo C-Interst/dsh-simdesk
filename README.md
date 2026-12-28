@@ -1,5 +1,7 @@
 # 仿真总台 · SIM-DESK（DSH 插件）
 
+[![CI](https://github.com/C-Interst/dsh-simdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/C-Interst/dsh-simdesk/actions/workflows/ci.yml)
+
 > **一句话**：给 DSH 的「仿真进度看板 + AI 参谋」——把 CFD / COMSOL / Fluent / OpenFOAM 算例的门禁、求解器进度、关键变量和 AI 研判放进一个面板。AI 参谋由 DSH 子代理运行：读你的工作区与手册，产出 **任务卡 → 关键变量 → L0–L5 研判 → 发现与建议 → 红队复核**，再画成态势图、思维导图、研究路线图。只读、只建议，不会擅自启动或停止求解器。
 
 ![SIM-DESK AI 参谋 · 研判报告（真实工作区示例）](docs/advisor-report.jpg)
@@ -289,6 +291,8 @@ standalone 模式没有 DSH 的默认模型注入，AI 路线 / AI brief 只走�
 - `/launch`、`/jobs`、`/mcp/call`、`/gate` 能起进程或改项目数据，属于「本机信任环境」模型：只给本机、可信的 DSH profile 用，不要把端口暴露到局域网 / 公网。
 
 ## 测试
+
+**CI（GitHub Actions，公开仓库）**：`.github/workflows/ci.yml` 在 Node 22 / 24 上跑——`node --check` 全部 JS、ESM 模块加载、roadmap kit 的 `py_compile`、以及 `standalone.mjs` 起 demo 工作区的 HTTP 冒烟（`/app`、`/app.css`、`/env`、`/overview`、`/solver`、`/gates?case=`、404 路径）。公开仓库是发布包、不含 `selftest/`，所以完整自检（下面这些）在开发仓里跑。
 
 仓库里（**不进发布包**）：
 
