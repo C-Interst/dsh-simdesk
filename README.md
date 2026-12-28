@@ -1,12 +1,42 @@
 # 仿真总台 · SIM-DESK（DSH 插件）
 
-> **English summary** — SIM-DESK is a plugin for DSH (DeepSeek Harness) that adds a "Simulation Desk" panel to the sidebar: a loopback-only dashboard for a local simulation workspace (case registry, stage gates, solver activity, decision ledger, job queue, run log) plus four session tools (`simdesk_overview`, `simdesk_gate`, `simdesk_chain_search`, `simdesk_run_note`) for the agent. It reads your own workspace scripts (`tools/sim_board.py` etc.) and never launches a solver unless you configure it in `launchers.json`. Windows-only; requires Node >= 22 and DSH >= 0.2.0. Set `root` in the plugin config (or `SIMDESK_ROOT`) to your simulation workspace. License: MIT.
+> **一句话**：给 DSH 的「仿真进度看板 + AI 参谋」——把 CFD / COMSOL / Fluent / OpenFOAM 算例的门禁、求解器进度、关键变量和 AI 研判放进一个面板。AI 参谋由 DSH 子代理运行：读你的工作区与手册，产出 **任务卡 → 关键变量 → L0–L5 研判 → 发现与建议 → 红队复核**，再画成态势图、思维导图、研究路线图。只读、只建议，不会擅自启动或停止求解器。
 
-一句话：给 DSH 装一个「仿真进度看板」——侧栏一个「仿真总台」入口，主区一个整页面板（iframe，`/api/simdesk/app`），背后是本机 `/api/simdesk/*` API 和 4 个会话工具；所有数据来自你自己的仿真工作区（`tools/sim_board.py`、`tools/sim_gate.py`、`var/projects.json` 等），插件本身不带任何研究数据。
+![SIM-DESK AI 参谋 · 研判报告（真实工作区示例）](docs/advisor-report.jpg)
+
+<p align="center"><sub>AI 参谋研判报告：结论 / 执行摘要 / 关键数字 / 任务卡 / 证据与引用（真实 CVD 复现线，深色主题）</sub></p>
+
+![AI 参谋演示：研判报告 → 研究路线图 → 思维导图 → 态势图](docs/demo.gif)
+
+<p align="center"><sub>演示（真实截图轮播）：研判报告 → 研究路线图 → 思维导图 → 态势图</sub></p>
+
+## 它解决什么
+
+- **看板**：每条仿真线的阶段门禁、开工预检、完成度、求解器活动（Fluent 步数 / 残差 / 监测量，COMSOL，OpenFOAM）、决策台、作业队列、运行台账——一屏看完「哪条线卡在哪、下一步做什么」。
+- **AI 参谋**：不是又一个聊天框。它带着**任务卡 + 关键变量（代码实时监控 + 阈值判定）+ 状态指纹**去读你的工作区（case.json、gates.md、run.json、trn、笔记）和手册（MCP：Ansys 手册、COMSOL 工具），按 **L0–L5 检查表**（证据 → 设定合理性 → 迭代收敛 → 数值可信度 GCI → 物理合理性与验证 → 结论与行动）写研判；每条发现必须给「观察（数值+单位+来源）/ 判据 / 评估 / 置信度 / 引用」，每条建议给「动作 / 预期 / 验证判据 / 停止条件」。还会派第二个子代理做**红队复核**，并支持追问、全局研判、AI 修订待确认。
+- **科研图**：态势图（关键变量区间、残差/监测量曲线、可信度矩阵）、思维导图、研究路线图（1600×1000 申请书风格，确定性渲染，可导出 SVG / PNG）。
+- **报告**：导出 Markdown / Word（.docx）/ 打印 PDF；研判带 `[文件:行]`、`[手册, p.N]` 引用。
+- **真实案例**：看两条 CVD 复现线上 AI 实际写出了什么 → [docs/case-study-20261228.md](docs/case-study-20261228.md)。
+
+**30 秒上手（DSH 里）**：`dsh plugin add dsh-simdesk@0.4.0`（新版本发布 24 小时内需带版本号；之后可省略）→ 在 profile 的 `cordis.patch.yml` 里把 `root` 指向你的仿真工作区 → 重启 DSH → 侧栏「仿真总台」→ 选一条线 → 点「研判」。没有自己的项目？用自带 demo 工作区 30 秒看界面（见下）。
+
+> **English summary** — SIM-DESK is a plugin for DSH (DeepSeek Harness): a simulation progress dashboard **and AI advisor** for CFD / COMSOL / Fluent / OpenFOAM workspaces. The panel shows stage gates, preflight, solver activity, decisions, job queue and run log. Its **AI advisor** runs as a DSH subagent: it builds a task card and a key-variable watch (thresholds, state fingerprint, auto-trigger), performs an **L0–L5 review** (evidence, setup, convergence, verification, validation, actions) reading your workspace files and manuals via MCP, cites `[file:line]` / `[manual, p.N]`, red-teams its own advice, answers follow-ups and renders charts, a mind map and a research roadmap. Read-only: it never launches or kills a solver unless you configure `launchers.json`. Windows-only; Node >= 22, DSH >= 0.2.2-rc.5. Set `root` in plugin config (or `SIMDESK_ROOT`) to your workspace. License: MIT.
+
+### 看板界面（demo 工作区，假数据）
 
 ![仿真总台界面（demo 工作区，假数据）](docs/screenshot.png)
 
 > 上图是自带 `examples/demo-workspace` 的截图（**假数据**：两个演示算例、假的门禁/求解器活动）。真实工作区里显示你自己的复现线。浅色模式见 [docs/screenshot-light.png](docs/screenshot-light.png)。
+
+## AI 参谋长什么样
+
+| 研判报告（结论 / 执行摘要 / 关键数字 / 任务卡） | 研究路线图（AI 参谋 state → 1600×1000，确定性渲染） |
+|---|---|
+| ![研判报告](docs/advisor-report.jpg) | ![研究路线图](docs/advisor-roadmap.jpg) |
+| **思维导图（任务 / 变量 / 分析层 / 关键数字 / 建议 / 局限）** | **态势图（关键变量区间 / 残差曲线 / 可信度矩阵）** |
+| ![思维导图](docs/advisor-mindmap.jpg) | ![态势图](docs/advisor-charts.jpg) |
+
+（截图为真实工作区的一条单丝硅沉积 CVD 复现线；更多界面见 [docs/](docs/)。）
 
 ## 界面
 
