@@ -36,9 +36,9 @@ jobs:
           node --input-type=module -e "for (const m of ['./core.js','./routes.js','./advisor.js','./advisor-monitor.js','./adv-charts.js','./adv-mindmap.js','./suggest.js','./briefs.js','./local-data.js']) await import(m); console.log('imports ok')"
       - name: Python syntax (roadmap kit)
         run: python -m py_compile roadmap/roadmap_kit.py roadmap/roadmap_autofill.py
+      - name: Resolve python path for SIMDESK_PY (absolute path; envCheck expects it on POSIX)
+        run: echo "SIMDESK_PY=$(command -v python)" >> "$GITHUB_ENV"
       - name: Standalone demo smoke (loopback HTTP)
-        env:
-          SIMDESK_PY: python
         run: |
           node standalone.mjs 18799 --root "$PWD/examples/demo-workspace" > /tmp/simdesk.log 2>&1 &
           echo $! > /tmp/simdesk.pid
