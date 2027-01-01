@@ -2,6 +2,15 @@
 
 本文件记录 dsh-simdesk 的版本变更。版本号遵循语义化版本（SemVer）。
 
+## 0.4.1 — 2027-01-02
+
+- README：首屏重写（一句话定位 + 研判报告主图 + demo GIF + 四图表格 + 30 秒上手 + 英文摘要），新增中文案例帖 `docs/case-study-20261228.md` 与英文版 `docs/case-study-20261228-en.md`、CI / npm / awesome-dsh-plugin / dsh-plugin 徽章。
+- GitHub Actions CI（`.github/workflows/ci.yml`）：Node 22 / 24 上 `node --check` 全部 JS、ESM 模块加载、roadmap kit `py_compile`、`standalone.mjs` + demo 工作区的 HTTP 冒烟。
+- 配图升级：`docs/advisor-report.jpg`（研判报告主图，裁切弹层）、`advisor-report-full.jpg`、`advisor-roadmap.jpg`（roadmap_kit 原生 PNG）、`advisor-mindmap.jpg` / `advisor-charts.jpg`（原生 SVG 渲染）、带字幕的 `demo.gif`。
+- package.json keywords 增加 `ai-agent`、`advisor`、`research`、`scientific-computing`、`cae`、`engineering`（npm 搜索）。
+- 已被 awesome-dsh-plugin 收录（PR #27650 合并）、dsh-market 自动索引、bruc3van/awesome-dsh-plugin-pro 自动收录；另向 beancookie / kejixiaoliang / Alex-Yanggg 三个列表提交 PR（审核中）。
+- 功能代码与 0.4.0 相同（本版仅文档、关键词、CI）。
+
 ## 0.4.0 — 2026-12-23
 
 ### AI 参谋（M1–M4）

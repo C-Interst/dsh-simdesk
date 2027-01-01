@@ -1,6 +1,11 @@
 # 仿真总台 · SIM-DESK（DSH 插件）
 
 [![CI](https://github.com/C-Interst/dsh-simdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/C-Interst/dsh-simdesk/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-simdesk)](https://www.npmjs.com/package/dsh-simdesk)
+[![Listed in awesome-dsh-plugin](https://img.shields.io/badge/awesome--dsh--plugin-listed-2ea043)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)
+[![DSH plugin](https://img.shields.io/badge/dsh--plugin-topic-0e7490)](https://github.com/topics/dsh-plugin)
+
+<sub>收录：awesome-dsh-plugin（PR #27650 已合并）· dsh-market（自动索引）· bruc3van/awesome-dsh-plugin-pro（自动收录）· beancookie / kejixiaoliang / Alex-Yanggg 的 DSH 插件列表（PR 审核中）。</sub>
 
 > **一句话**：给 DSH 的「仿真进度看板 + AI 参谋」——把 CFD / COMSOL / Fluent / OpenFOAM 算例的门禁、求解器进度、关键变量和 AI 研判放进一个面板。AI 参谋由 DSH 子代理运行：读你的工作区与手册，产出 **任务卡 → 关键变量 → L0–L5 研判 → 发现与建议 → 红队复核**，再画成态势图、思维导图、研究路线图。只读、只建议，不会擅自启动或停止求解器。
 

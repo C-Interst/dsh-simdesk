@@ -1,6 +1,6 @@
 {
   "name": "dsh-simdesk",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": false,
   "type": "module",
   "description": "SIM-DESK 仿真总台：给 DSH 的仿真进度看板与 AI 参谋——阶段门禁、求解器监控、决策台、作业队列；子代理研判（任务卡、关键变量、发现与建议）、态势图、思维导图、研究路线图（Fluent / COMSOL / OpenFOAM）。",
@@ -14,7 +14,13 @@
     "fluent",
     "comsol",
     "openfoam",
-    "dashboard"
+    "dashboard",
+    "ai-agent",
+    "advisor",
+    "research",
+    "scientific-computing",
+    "cae",
+    "engineering"
   ],
   "engines": {
     "node": ">=22",
