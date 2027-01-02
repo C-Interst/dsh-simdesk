@@ -101,12 +101,15 @@ node standalone.mjs 8765 --root examples/demo-workspace
 
 ### 3) 解压 tgz
 
+GitHub Release 已直接附带打好包的 tgz（例如 `dsh-simdesk-0.5.1.tgz`），下载后不需要解压，在 profile 目录直接把它加进依赖并安装（以 pnpm 为例）：
+
 ```bash
-npm pack dist/dsh-simdesk          # 得到 dsh-simdesk-0.4.0.tgz
-tar -xzf dsh-simdesk-0.4.0.tgz     # 解压出 package/ 目录，即插件目录
+# 假设 tgz 下载到了当前目录
+cd /d <你的 DSH profile 目录>
+pnpm add ./dsh-simdesk-0.5.1.tgz
 ```
 
-把解压出来的目录放到任意位置，然后按方式 2 在 profile 里写 `file:<解压目录>` 并登记 bundle（或 `npm install <tgz>` 后按 npm 包方式登记）。
+然后确认 profile 的 `package.json` 里 `"dsh"."profile"."bundles"` 数组包含 `"dsh-simdesk"`，并按「配置」一节在 `cordis.patch.yml` 配 `root`。
 
 ## 配置（重点）
 
