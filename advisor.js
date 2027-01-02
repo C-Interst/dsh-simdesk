@@ -508,8 +508,11 @@ export function parseRedTeamResult(text) {
 
 export function buildAskPrompt(payload = {}) {
   const { caseName, root, task, watch, advice, question } = payload
-  const histSrc = payload.history !== undefined ? arr(payload.history) : arr(advice && advice.followups).slice(-3)
-  const hist = histSrc.slice(-3).map((h, i, a) => ({ turn: (h && h.turn) || (i + 1), q: String((h && h.q) || '').slice(0, 400), a: String((h && h.a) || '').slice(0, 400) }))
+  const fullFu = arr(advice && advice.followups)
+  const fromArg = payload.history !== undefined
+  const histRaw = fromArg ? arr(payload.history) : fullFu.slice(-3)
+  const hBase = fromArg ? Math.max(0, fullFu.length - histRaw.length) : Math.max(0, fullFu.length - 3)
+  const hist = histRaw.map((h, i) => ({ turn: (h && h.turn) || (hBase + i + 1), q: String((h && h.q) || '').slice(0, 400), a: String((h && h.a) || '').slice(0, 400) }))
   const round = (arr(advice && advice.followups).length + 1)
   return [
     ADVISOR_SYSTEM_PROMPT,
@@ -565,7 +568,19 @@ export function createAdvisor(options = {}) {
   const writeTask = (kase, task) => writeJson(join(dirs.tasks, kase + '.json'), task)
   const readWatch = (kase) => readJson(join(dirs.watch, kase + '.json'), null)
   const writeWatch = (kase, watch) => writeJson(join(dirs.watch, kase + '.json'), watch)
-  const readAdvice = (kase) => readLines(join(dirs.advice, kase + '.jsonl'))
+  const adviceCache = new Map() // mtime+size 失效的 readAdvice 缓存（避免 state 单次请求 5 次全量读+parse 同一 .jsonl）
+  const readAdvice = (kase) => {
+    const f = join(dirs.advice, kase + '.jsonl')
+    try {
+      const st = statSync(f)
+      const hit = adviceCache.get(f)
+      if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.list.map((x) => ({ ...x }))
+      const list = readLines(f)
+      if (adviceCache.size >= 32) adviceCache.delete(adviceCache.keys().next().value)
+      adviceCache.set(f, { mtimeMs: st.mtimeMs, size: st.size, list })
+      return list.map((x) => ({ ...x }))
+    } catch { return [] }
+  }
   function writeAdviceAll(kase, list) { ensureDirs(); writeFileSync(join(dirs.advice, kase + '.jsonl'), list.map((a) => JSON.stringify(a)).join('\n') + (list.length ? '\n' : ''), 'utf8') }
   function appendAdvice(kase, rec) { const list = readAdvice(kase); list.push(rec); if (list.length > 60) list.splice(0, list.length - 60); writeAdviceAll(kase, list) }
   const readRun = (id) => readJson(join(dirs.runs, id + '.json'), null)
@@ -574,9 +589,14 @@ export function createAdvisor(options = {}) {
   function listRuns(kase) {
     try {
       ensureDirs()
-      return readdirSync(dirs.runs).filter((f) => f.endsWith('.json')).map((f) => readJson(join(dirs.runs, f), null)).filter(Boolean)
+      // 先按文件名（run-<timestamp36>-rand 前缀随时间递增）或 mtime 取最近 60 个，避免历史几百次运行每 2.5s 全量 JSON.parse
+      const files = readdirSync(dirs.runs).filter((f) => f.endsWith('.json')).map((f) => { try { return { f, m: statSync(join(dirs.runs, f)).mtimeMs } } catch { return { f, m: 0 } } })
+      files.sort((a, b) => b.m - a.m)
+      const pool = files.slice(0, kase ? 120 : 60)
+      return pool.map((x) => readJson(join(dirs.runs, x.f), null)).filter(Boolean)
         .filter((r) => !kase || r.case === kase)
         .sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')))
+        .slice(0, kase ? 30 : 20)
     } catch { return [] }
   }
   const readEvents = (kase) => { const all = readLines(eventsFile); return kase ? all.filter((e) => e && e.case === kase) : all }
@@ -608,8 +628,11 @@ export function createAdvisor(options = {}) {
   const hardAutoOff = () => process.env.SIMDESK_ADVISOR_AUTO === '0'
   const readAutoSetting = () => {
     const j = readJson(autoFile, null)
-    const enabled = hardAutoOff() ? false : (autoEnabled && !(j && j.enabled === false))
-    return { enabled, envHardOff: hardAutoOff() }
+    const envOff = hardAutoOff()
+    const cfgOff = !autoEnabled // createAdvisor({ autoTrigger:false }) 或启动时环境变量硬关固化
+    const enabled = !(envOff || cfgOff || (j && j.enabled === false))
+    const lockedBy = envOff ? 'SIMDESK_ADVISOR_AUTO=0' : (cfgOff ? 'autoTrigger=false / 启动配置禁用' : (j && j.enabled === false ? 'auto.json' : ''))
+    return { enabled, envHardOff: envOff || cfgOff, lockedBy }
   }
   function autoState(kase) {
     const st = readState()
@@ -624,6 +647,10 @@ export function createAdvisor(options = {}) {
     return { ...readAutoSetting(), lastAutoAt: lastAutoAt || null }
   }
   function setAutoEnabled(val) {
+    const cur = readAutoSetting()
+    if (val && cur.lockedBy && cur.lockedBy !== 'auto.json') {
+      return { ok: false, error: '自动研判被 ' + cur.lockedBy + ' 禁用，无法开启', ...cur }
+    }
     writeJson(autoFile, { enabled: Boolean(val), updatedAt: nowFn() })
     return { ok: true, ...readAutoSetting() }
   }
@@ -722,24 +749,59 @@ export function createAdvisor(options = {}) {
   }
 
   // 采纳对账：accepted 的建议在采纳时记录指纹基线（feedback.fingerprint 优先，缺省回落 advice.fingerprint）
-  function acceptedPendingFor(kase, curFp) {
+  // 采纳对账：已闭环（更新的研判 reconcileNotes 已明确评估该 R 编号）的采纳项不再进入待对账队列
+  function acceptedPendingFor(kase, curFp, adviceListArg) {
     const out = []
-    const list = readAdvice(kase)
-    for (const adv of list) {
+    const seen = new Set()
+    const list = Array.isArray(adviceListArg) ? adviceListArg : readAdvice(kase)
+    // 预收集已被后续 reconcileNotes 回应过的 (adviceId, recId)
+    const closedKeys = new Set()
+    for (let i = list.length - 1; i >= 0; i--) {
+      const newer = list[i]
+      if (!newer || !arr(newer.reconcileNotes).length) continue
+      const notesText = arr(newer.reconcileNotes).join(' ')
+      for (let j = i - 1; j >= 0; j--) {
+        const older = list[j]
+        if (!older || older.status !== 'accepted') continue
+        const fb = older.feedback || {}
+        const olderRecIds = new Set(arr(older.recommendations).map((r) => r && r.id).filter(Boolean))
+        if (fb.recommendationId) {
+          // reconcileNotes 提到该 R 编号（如 R1）即视为已对本项做过回应
+          const re = new RegExp('(^|[^A-Za-z0-9])' + fb.recommendationId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^0-9]|$)')
+          if (re.test(notesText)) closedKeys.add(older.id + '::' + fb.recommendationId)
+        } else {
+          for (const rid of olderRecIds) {
+            const re = new RegExp('(^|[^A-Za-z0-9])' + rid + '([^0-9]|$)')
+            if (re.test(notesText)) closedKeys.add(older.id + '::' + rid)
+          }
+        }
+      }
+    }
+    for (let idx = 0; idx < list.length; idx++) {
+      const adv = list[idx]
       if (!adv || adv.status !== 'accepted') continue
       const fb = adv.feedback || {}
+      const recId = fb.recommendationId || ''
+      if (closedKeys.has(adv.id + '::' + recId)) continue
       const baseFp = fb.fingerprint || adv.fingerprint || ''
       const stale = Boolean(baseFp && curFp && baseFp !== curFp)
-      const recId = fb.recommendationId || ''
       const recs = arr(adv.recommendations)
-      const picked = (recId && recs.find((r) => r && r.id === recId)) || (recs.length === 1 ? recs[0] : null)
-      const items = picked ? [picked] : (recId ? [{ id: recId, action: '', acceptance: '' }] : recs.slice(0, 5))
-      for (const r of items) {
-        out.push({
-          adviceId: adv.id, recommendationId: r.id || recId || '', action: str(r.action, 240), acceptance: str(r.acceptance, 240),
-          acceptedAt: fb.at || adv.at || '', baseFingerprint: baseFp, currentFingerprint: curFp || '', stale,
-        })
+      let picked = null
+      if (recId) {
+        picked = recs.find((r) => r && r.id === recId) || null
+        if (!picked) continue // 已删除的建议或无效 recommendationId 不产幽灵对账项
+      } else {
+        // 未指定单条 recommendationId 的整份采纳：只汇总成 1 个对账任务（标题注明「整份建议」+ 首条摘要），不拆成 5 条长墙
+        const first = recs[0]
+        picked = { id: '', action: '整份建议包（共 ' + (recs.length || 1) + ' 条）' + (first && first.action ? '：' + str(first.action, 180) : ''), acceptance: first ? str(first.acceptance || '', 200) : '' }
       }
+      const dedupeKey = adv.id + '::' + (recId || '*')
+      if (seen.has(dedupeKey)) continue
+      seen.add(dedupeKey)
+      out.push({
+        adviceId: adv.id, recommendationId: picked.id || recId || '', action: str(picked.action, 240), acceptance: str(picked.acceptance || '', 240),
+        acceptedAt: fb.at || adv.at || '', baseFingerprint: baseFp, currentFingerprint: curFp || '', stale,
+      })
     }
     return out
   }
@@ -769,16 +831,18 @@ export function createAdvisor(options = {}) {
     return out
   }
   // stats 的 acceptedStale 需要当前指纹：用带 board 的异步包装给 globalState / state 调
-  async function statsWithBoard() {
-    let board = null
-    try { board = core ? await core.board(false) : null } catch {}
+  async function statsWithBoard(boardArg = null) {
+    let board = boardArg
+    if (!board) {
+      try { board = core ? await core.board(false) : null; if (board) lastBoardCache = board } catch {}
+    }
     const s0 = stats()
-    if (!board) return s0
+    if (!board) return { ...s0, acceptedStale: null }
     let acceptedStale = 0
     const byCase = { ...s0.byCase }
     for (const kase of Object.keys(byCase)) {
       const curFp = computeFingerprint({ board, case: kase, watch: readWatch(kase) || { variables: [] } })
-      const pend = acceptedPendingFor(kase, curFp)
+      const pend = acceptedPendingFor(kase, curFp, readAdvice(kase))
       const uniqAdv = new Set(pend.filter((x) => x.stale).map((x) => x.adviceId)).size
       byCase[kase] = { ...byCase[kase], acceptedStale: uniqAdv }
       acceptedStale += uniqAdv
@@ -1097,7 +1161,8 @@ export function createAdvisor(options = {}) {
     const ctx = await contextFor(false)
     const task = readTask(kase), watch = readWatch(kase)
     const prevFu = arr(target.followups)
-    const history = prevFu.slice(-3).map((h) => ({ turn: h.turn || 1, q: h.q, a: h.a }))
+    const startIdx = Math.max(0, prevFu.length - 3)
+    const history = prevFu.slice(startIdx).map((h, i) => ({ turn: h.turn || (startIdx + i + 1), q: h.q, a: h.a }))
     const prompt = buildAskPrompt({ caseName: kase, root, task, watch, advice: target, question, history })
     const answer = await callAgentText(prompt, 'simdesk-advisor-ask-' + kase, id)
     updateAdvice(kase, adviceId, (a) => {
@@ -1121,17 +1186,22 @@ export function createAdvisor(options = {}) {
     } finally { clearTimeout(tm) }
   }
 
-  function feedback(kase, adviceId, verdict, note = '', recommendationId = '') {
+  function feedback(kase, adviceId, verdict, note = '', recommendationId = '', opts = {}) {
     if (badCase(kase)) return { ok: false, error: 'bad case' }
     if (!['accepted', 'rejected'].includes(verdict)) return { ok: false, error: 'verdict 必须是 accepted 或 rejected' }
     const list = readAdvice(kase)
     const i = list.findIndex((a) => a && a.id === adviceId)
     if (i < 0) return { ok: false, error: '未找到该条建议（advice id）' }
     const a = list[i]
+    if (recommendationId) {
+      const hasRec = arr(a.recommendations).some((r) => r && r.id === String(recommendationId))
+      if (!hasRec) return { ok: false, error: '建议 ' + recommendationId + ' 不存在于该研判的 recommendations 中' }
+    }
     a.status = verdict
-    a.feedback = { at: nowFn(), verdict, note: str(note, 500), ...(verdict === 'accepted' ? { fingerprint: a.fingerprint || '', recommendationId: a.feedback && a.feedback.recommendationId || undefined } : {}) }
-    if (!a.feedback.recommendationId) delete a.feedback.recommendationId
-    if (recommendationId) a.feedback.recommendationId = str(recommendationId, 40)
+    // 采纳时刻指纹：优先用调用方传入的最新 board 指纹（opts.fingerprint），回落 a.fingerprint
+    const fbFp = verdict === 'accepted' ? (opts && opts.fingerprint) || a.fingerprint || '' : ''
+    const effRecId = recommendationId ? str(recommendationId, 40) : (a.feedback && a.feedback.recommendationId ? '' : '')
+    a.feedback = { at: nowFn(), verdict, note: str(note, 500), ...(verdict === 'accepted' ? { fingerprint: fbFp, ...(effRecId ? { recommendationId: effRecId } : {}) } : {}) }
     writeAdviceAll(kase, list)
     return { ok: true, adviceId, status: verdict }
   }
@@ -1222,13 +1292,13 @@ export function createAdvisor(options = {}) {
     let citationCheck = null, citationCheckError = ''
     if (latest) {
       try {
-        citationCheck = verifyAdviceCitations(latest, { root, caseName: kase })
+        citationCheck = verifyAdviceCitations(task && task.citations && task.citations.length ? { ...latest, taskCitations: task.citations } : latest, { root, caseName: kase })
         if (citationCheck.unverified > 0 && latest.quality && Array.isArray(latest.quality.issues)) {
           latest.quality = { ...latest.quality, issues: [...latest.quality.issues.filter((x) => !String(x).startsWith('未核实引用 ')), '未核实引用 ' + citationCheck.unverified + '/' + citationCheck.total + ' 处（行号越界/文件不存在/无法解析；仅核文件与行号，语义仍需红队复核）'] }
         }
       } catch (err) { citationCheckError = String((err && err.message) || err).slice(0, 200) }
     }
-    const acceptedPending = acceptedPendingFor(kase, fp || '')
+    const acceptedPending = acceptedPendingFor(kase, fp || '', adviceList)
     let figures = null, figuresError = ''
     try { figures = await buildFigures(kase, watch, latest) } catch (err) { figuresError = String((err && err.message) || err).slice(0, 200) }
     let mindmap = null, mindmapError = ''
@@ -1252,7 +1322,7 @@ export function createAdvisor(options = {}) {
       citationCheck: citationCheck,
       ...(citationCheckError ? { citationCheckError } : {}),
       acceptedPending,
-      stats: stats(),
+      stats: await statsWithBoard(board),
       auto: autoState(kase),
       figures,
       mindmap,
@@ -1265,12 +1335,12 @@ export function createAdvisor(options = {}) {
       anyBusy: running ? { ...running } : null,
       fingerprint: fp,
       stale: Boolean(latest && latest.fingerprint && fp && latest.fingerprint !== fp),
-      roadmap: stateRoadmap(kase, 'light'),
-      roadmapDark: stateRoadmap(kase, 'dark'),
+      roadmap: stateRoadmap(kase, 'light', { task, watch, advice: latest }),
+      roadmapDark: stateRoadmap(kase, 'dark', { task, watch, advice: latest }),
     }
   }
 
-  function stateRoadmap(kase, theme = 'light') {
+  function stateRoadmap(kase, theme = 'light', preloaded = null) {
     const suffix = theme === 'dark' ? '-dark' : ''
     const info = readJson(join(dataDir, 'roadmap', kase + suffix + '.info.json'), null)
     if (!info) return null
@@ -1324,8 +1394,7 @@ export function createAdvisor(options = {}) {
     return null
   }
   function roadmapKey(kase, theme, kit) {
-    // key = 图上真正用到的内容：task 全文 + watch 变量（不落 updatedAt）+ 最新 advice 的 id + kit/autofill 的 size+mtime + theme
-    // 不用文件 mtime：monitorTick 每 45 s 重写 watch 的 updatedAt，会让 mtime 变但图没变 → 误失效
+    // autofill 脚本固定读取 <root>/var/simdesk/advisor/，key 必须与该数据源严格一致，不能用 dirs（自定义 dataDir 时会分叉）
     const rmBase = join(root, 'var', 'simdesk', 'advisor')
     const task = readJson(join(rmBase, 'tasks', kase + '.json'), null)
     const watch = readJson(join(rmBase, 'watch', kase + '.json'), null)
@@ -1415,7 +1484,14 @@ export function createAdvisor(options = {}) {
 
   return {
     run, state, feedback, monitorTick, summaries, listRuns: (k) => listRuns(k).slice(0, 30), roadmap,
-    runGlobal, globalState, applyUpdates, runRedTeam, ask, stats, setAutoEnabled, autoState,
+    runGlobal, globalState, applyUpdates, runRedTeam, ask, stats, statsWithBoard, setAutoEnabled, autoState,
+    async feedbackWithCurrentFp(kase, adviceId, verdict, note = '', recommendationId = '') {
+      let curFp = ''
+      if (verdict === 'accepted') {
+        try { const board = core ? await core.board(false) : null; if (board) curFp = computeFingerprint({ board, case: kase, watch: readWatch(kase) || { variables: [] } }) } catch {}
+      }
+      return feedback(kase, adviceId, verdict, note, recommendationId, { fingerprint: curFp })
+    },
     _internal: { readTask, readWatch, readAdvice, readEvents, listCases, readGlobal },
   }
 }

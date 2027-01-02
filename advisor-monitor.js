@@ -205,8 +205,8 @@ export function meaningfulChange(prevWatch, nextWatch, events = [], boardDelta =
     const fromS = baseStatus ? (baseStatus[id] || (pv && pv.status)) : (pv && pv.status)
     const toS = nv.status
     if (fromS && toS && fromS !== toS) {
-      const toBad = toS === 'bad' || toS === 'warn'
-      const recovered = (fromS === 'bad' || fromS === 'warn') && toS === 'ok'
+      const toBad = toS === 'bad' || toS === 'warn' || (toS === 'missing' && fromS !== 'missing')
+      const recovered = (fromS === 'bad' || fromS === 'warn' || fromS === 'missing') && toS === 'ok'
       if (toBad || recovered) reasons.push('var ' + id + ': ' + fromS + ' -> ' + toS + (recovered ? ' (recovered)' : ''))
     }
   }
@@ -220,7 +220,7 @@ export function meaningfulChange(prevWatch, nextWatch, events = [], boardDelta =
   if (d.gateFailFrom !== undefined && d.gateFailTo !== undefined && Number(d.gateFailFrom) !== Number(d.gateFailTo)) {
     reasons.push('gate.fail: ' + d.gateFailFrom + ' -> ' + d.gateFailTo)
   }
-  if (d.stageFrom !== undefined && d.stageTo !== undefined && d.stageFrom !== '' && d.stageTo !== '' && String(d.stageFrom) !== String(d.stageTo)) {
+  if (d.stageFrom !== undefined && d.stageTo !== undefined && d.stageTo !== '' && String(d.stageFrom) !== String(d.stageTo)) {
     reasons.push('stage: ' + d.stageFrom + ' -> ' + d.stageTo)
   }
   if (d.runTagFrom !== undefined && d.runTagTo !== undefined && d.runTagTo && String(d.runTagFrom) !== String(d.runTagTo)) {

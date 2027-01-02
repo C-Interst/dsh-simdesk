@@ -19,6 +19,7 @@ CLI:
   python roadmap_kit.py new    --out spec.json
 """
 from __future__ import annotations
+from xml.sax.saxutils import quoteattr as _quoteattr
 
 import argparse
 import json
@@ -879,7 +880,9 @@ def arrow(cv, pts, color, width=4.0, head=15.0, half=6.5, dash=None, dot=True):
 
 
 def _slot_svg_id(sid):
-    return "t-" + sid.replace("[", "-").replace("]", "").replace(".", "-")
+    import re as _re_slot
+    s = _re_slot.sub(r"[^A-Za-z0-9_.-]+", "-", str(sid))[:80]
+    return "t-" + (s if s else "x")
 
 
 def draw(cv, spec: Spec, G: dict) -> dict:
@@ -1016,7 +1019,7 @@ def draw(cv, spec: Spec, G: dict) -> dict:
               x + (w - pw) / 2 if s.anchor == "middle" else x + w - pw)
 
         if isinstance(cv, SvgCanvas):
-            cv.raw(f'<g class="slot" data-slot="{s.id}" data-kind="{s.kind}" '
+            cv.raw(f'<g class="slot" data-slot={_quoteattr(str(s.id))} data-kind={__import__("xml.sax.saxutils", fromlist=["quoteattr"]).quoteattr(str(s.kind))} '
                    f'data-box="{x:.1f},{s.y:.1f},{w:.1f},{s.h:.1f}" '
                    f'data-size="{size}" data-bold="{int(s.bold)}" '
                    f'data-anchor="{s.anchor}" data-maxw="{max(10.0, w - 8):.1f}">')

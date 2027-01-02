@@ -286,14 +286,15 @@ export function makeHandler(core, opts = {}) {
           if (!adv) return json(res, 200, { ok: false, error: 'advisor 未启用' })
           const kase = String(body.case || '')
           if (badCase(kase)) return json(res, 400, { ok: false, error: 'bad case' })
-          const r = adv.feedback(kase, String(body.adviceId || ''), String(body.verdict || ''), String(body.note || ''), String(body.recommendationId || ''))
+          const r = typeof adv.feedbackWithCurrentFp === 'function' ? await adv.feedbackWithCurrentFp(kase, String(body.adviceId || ''), String(body.verdict || ''), String(body.note || ''), String(body.recommendationId || '')) : adv.feedback(kase, String(body.adviceId || ''), String(body.verdict || ''), String(body.note || ''), String(body.recommendationId || ''))
           return json(res, r.ok ? 200 : 400, r)
         }
         if (p === '/api/simdesk/advisor/auto') {
           const adv = core.advisor
           if (!adv || typeof adv.setAutoEnabled !== 'function') return json(res, 200, { ok: false, error: 'advisor 未启用' })
           if (typeof body.enabled !== 'boolean') return json(res, 400, { ok: false, error: 'enabled 必须是 boolean' })
-          return json(res, 200, adv.setAutoEnabled(body.enabled))
+          const r = adv.setAutoEnabled(body.enabled)
+          return json(res, r.ok ? 200 : 409, r)
         }
         if (p === '/api/simdesk/advisor/global') {
           const adv = core.advisor

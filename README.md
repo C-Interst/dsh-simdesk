@@ -22,11 +22,11 @@
 - **看板**：每条仿真线的阶段门禁、开工预检、完成度、求解器活动（Fluent 步数 / 残差 / 监测量，COMSOL，OpenFOAM）、决策台、作业队列、运行台账——一屏看完「哪条线卡在哪、下一步做什么」。
 - **AI 参谋**：不是又一个聊天框。它带着**任务卡 + 关键变量（代码实时监控 + 阈值判定）+ 状态指纹**去读你的工作区（case.json、gates.md、run.json、trn、笔记）和手册（MCP：Ansys 手册、COMSOL 工具），按 **L0–L5 检查表**（证据 → 设定合理性 → 迭代收敛 → 数值可信度 GCI → 物理合理性与验证 → 结论与行动）写研判；每条发现必须给「观察（数值+单位+来源）/ 判据 / 评估 / 置信度 / 引用」，每条建议给「动作 / 预期 / 验证判据 / 停止条件」。还会派第二个子代理做**红队复核**，并支持追问、全局研判、AI 修订待确认。
 - **科研图**：态势图（关键变量区间、残差/监测量曲线、可信度矩阵）、思维导图、研究路线图（1600×1000 申请书风格，确定性渲染，可导出 SVG / PNG）。
-- **报告**：导出 Markdown / Word（.docx）/ 打印 PDF；研判带 `[文件:行]`、`[手册, p.N]` 引用。**0.5.0 起引用逐条带确定性核验徽标**：✓ 文件存在且行号在范围内 / ✗ 文件不存在、行号越界或格式无法识别 / 外 外部手册、知识库或运行时数据源（本地不核，顶部统计「引用 N · 已核 M · 未核 u · 外部 k」；只核位置，语义审查仍靠红队）。
-- **0.5.0 可信 · 可对话 · 可闭环**：① 自动研判降噪——只在变量恶化/恢复（bad/warn↔ok）、门禁 `gate.fail` 或 `stage` 变化、新 `runTag` 或从未研判过时触发，纯 ok→ok 数值/步数推进不再打扰；块内「自动研判：开/关」按钮可关（落盘 `var/simdesk/advisor/auto.json`，`SIMDESK_ADVISOR_AUTO=0` 仍硬关）。② 多轮追问带最近 3 轮上下文（落盘 `turn`，按「第 N 轮」时间线展示）。③ 采纳闭环对账——采纳后记录指纹基线，弹层显示「已采纳 · 待对账」，下次研判自动带上该建议的 `acceptance` 判据并输出 `reconcileNotes`（`stats` 增 `acceptRate` / `acceptedStale`）。④ GCI 网格无关性图——算例目录放 `<case>/gci.json`（`{"grids":[{"h":4,"phi":...},{"h":2,"phi":...},{"h":1,"phi":...}],"quantity":"..."}`）且 ≥3 套网格时自动画 Richardson 外推 + GCI 图，没数据不出图；另加「路线图·深色」入口。
+- **报告**：导出 Markdown / Word（.docx）/ 打印 PDF；研判带 `[文件:行]`、`[手册, p.N]` 引用。**0.5.0 起引用逐条带确定性核验徽标**：✓ 文件存在且行号在范围内 / △ 仅核文件存在（§小节或 JSON 键选择器）/ ✗ 文件不存在、行号越界或格式无法识别 / 外 外部手册与知识库 / 源 运行时数据源（顶部统计「引用 N · 已核 M · 未通过 u · 外 k」；只核位置，语义审查仍靠红队）。
+- **0.5.0 可信 · 可对话 · 可闭环**：① 自动研判降噪——只在变量恶化/恢复（bad/warn↔ok）、门禁 `gate.fail` 或 `stage` 变化、新 `runTag` 或从未研判过时触发，纯 ok→ok 数值/步数推进不再打扰；块内「自动研判：开/关」按钮可关（落盘 `var/simdesk/advisor/auto.json`，`SIMDESK_ADVISOR_AUTO=0` 仍硬关）。② 多轮追问带最近 3 轮上下文（落盘 `turn`，按「第 N 轮」时间线展示）。③ 采纳闭环对账——采纳后记录指纹基线，弹层显示「已采纳 · 待对账」，下次研判自动带上该建议的 `acceptance` 判据并输出 `reconcileNotes`（`stats` 增 `acceptRate` / `acceptedStale`）。④ GCI 网格无关性图——算例目录放 `<case>/gci.json`（`{"grids":[{"h":4,"phi":...},{"h":2,"phi":...},{"h":1,"phi":...}],"quantity":"..."}`）且 ≥3 套网格时自动画 Richardson 外推 + GCI 图，没数据不出图；另加「路线图·深色」入口（0.5.1 收进路线图弹层顶部的「深/浅色切换」按钮）。**0.5.1 起弹层 BLUF 改版**：结论与「采纳/否决/红队」操作条置顶，建议排在背景档案之前，任务卡/变量表/历史折叠收纳，弹层加锚点导航与底部吸底追问栏；追问草稿在后台轮询重绘时不丢失，追问失败内联展示错误原因；自动研判开关标注为「全局」。
 - **真实案例**：看两条 CVD 复现线上 AI 实际写出了什么 → [中文案例帖](docs/case-study-20261228.md) ｜ [English case study](docs/case-study-20261228-en.md)。
 
-**30 秒上手（DSH 里）**：`dsh plugin add dsh-simdesk@0.5.0`（新版本发布 24 小时内需带版本号；之后可省略）→ 在 profile 的 `cordis.patch.yml` 里把 `root` 指向你的仿真工作区 → 重启 DSH → 侧栏「仿真总台」→ 选一条线 → 点「研判」。没有自己的项目？用自带 demo 工作区 30 秒看界面（见下）。
+**30 秒上手（DSH 里）**：`dsh plugin add dsh-simdesk@0.5.1`（新版本发布 24 小时内需带版本号；之后可省略）→ 在 profile 的 `cordis.patch.yml` 里把 `root` 指向你的仿真工作区 → 重启 DSH → 侧栏「仿真总台」→ 选一条线 → 点「研判」。没有自己的项目？用自带 demo 工作区 30 秒看界面（见下）。
 
 > **English summary** — SIM-DESK is a plugin for DSH (DeepSeek Harness): a simulation progress dashboard **and AI advisor** for CFD / COMSOL / Fluent / OpenFOAM workspaces. The panel shows stage gates, preflight, solver activity, decisions, job queue and run log. Its **AI advisor** runs as a DSH subagent: it builds a task card and a key-variable watch (thresholds, state fingerprint, auto-trigger), performs an **L0–L5 review** (evidence, setup, convergence, verification, validation, actions) reading your workspace files and manuals via MCP, cites `[file:line]` / `[manual, p.N]`, red-teams its own advice, answers follow-ups and renders charts, a mind map and a research roadmap. Read-only: it never launches or kills a solver unless you configure `launchers.json`. Windows-only; Node >= 22, DSH >= 0.2.2-rc.5. Set `root` in plugin config (or `SIMDESK_ROOT`) to your workspace. License: MIT.
 
@@ -39,6 +39,8 @@
 ## AI 参谋长什么样
 
 | 研判报告完整版（结论 / 执行摘要 / 关键数字 / 任务卡 / 证据与引用） | 研究路线图（AI 参谋 state → 1600×1000，确定性渲染） |
+
+> **0.5.1 新弹层预览**（BLUF 结论 + 锚点导航 + 建议置顶 + 引用核验徽标 + 吸底追问栏）：`docs/advisor-report-v051.jpg`
 |---|---|
 | ![研判报告完整版](docs/advisor-report-full.jpg) | ![研究路线图](docs/advisor-roadmap.jpg) |
 | **思维导图（任务 / 关键变量 / 分析层 / 建议 / 局限）** | **态势图（关键变量区间 / 残差历史 / 监测量 / 可信度矩阵）** |

@@ -2,6 +2,28 @@
 
 本文件记录 dsh-simdesk 的版本变更。版本号遵循语义化版本（SemVer）。
 
+## 0.5.1 — 2027-01-02
+
+主题「0.5.0 对抗性审查修复 + 研判弹层 UI 重构」。经两个独立对抗审查（后端契约/解析器 + 前端 UI/UX）与无头浏览器实测发现的问题全部先写红测再修复。
+
+### 修复（对抗审查发现）
+- **F1 引用核验绕过封堵**：① 带空格中文备注的越界行号（`README.md:99999 第3段`）、括号/破折号备注越界（`gates.md:99999 - 备注`）不再退化为「selector 免核」判 verified，一律提取前缀行号核验；② `gates.md.bak:99999`、`README.md.md5:1` 不再被非锚定正则截断成 `gates.md` 放行（后缀只接受行号或 `§` 小节）；③ 不存在的文件路径带 `[手册, p.N]` 字样不再被误判 `external` 兜底；④ `.json` 的键选择器（如 `case.json:physics.models`）现在必须**真实解析 JSON 并确认该键存在**才判 verified，不存在的键判 unverified。`MAX_RAW` 提至 1000（与前端截断一致），`state` 把任务卡引用也纳入核验。
+- **F1/F3 状态性能**：行号核验按 `(文件路径, reader, mtimeMs, size)` 做 LRU 缓存（最多 64 项），同文件多行号只读一次磁盘；`readAdvice` 增加 mtime+size 缓存（消除单次 `state()` 5 次全量读并解析 `.jsonl`）；`listRuns` 先按 mtime 截取最近文件池再排序，不再每 2.5s 轮询解析全部历史运行 JSON。
+- **F3 自动触发漏触发与开关契约**：`ok→missing`（数据断源）纳入恶化条件，去抖期内即使后续 tick 无新事件也保留基线，去抖结束后补触发（旧版会在第 2 个 tick 把基线推进成 missing 导致永久漏触发）；`stage` 从空到初始化阶段也算变化。`createAdvisor({autoTrigger:false})` 或 `SIMDESK_ADVISOR_AUTO=0` 硬关时，`setAutoEnabled(true)` 如实返回 `{ok:false, error, lockedBy, envHardOff:true}`，路由返回 HTTP 409，不再报「已开启」的假成功。
+- **F4 采纳对账语义**：`POST /advisor/feedback` 记录**采纳时刻的当前指纹**（旧版用生成时指纹导致数据已变时点采纳立即显示「采纳后数据已变」）；传不存在的 `recommendationId` 返回 `ok:false` 拒绝（不再产生空 action 的幽灵对账项）；不传 `recommendationId` 的整份采纳在待对账列表只算 1 项摘要而非拆成 5 条长墙；已被后续研判 `reconcileNotes` 明确回应过的采纳项自动闭环移出待对账队列与下一次 prompt，不再无限堆积。`state().stats.acceptedStale` 改用实时 `board` 计算（无 board 时返回 null 不伪造 0）。
+- **GCI 健壮性**：非单调（振荡收敛）数据返回 `null` 不做单调 Richardson 越界外推（旧版静默退回 `p=2` 画出超出样本区间的值）；`input.p` 校验有限正数，杜绝负 GCI。
+- **安全（SVG 注入）**：`roadmap_kit.py` 的槽位 id 改为 `[A-Za-z0-9_.-]` 白名单化，`data-slot`/`data-kind` 用 `xml.sax.saxutils.quoteattr` 转义（修复双引号逃逸注入 `onload` 属性）；前端所有 SVG（路线图、思维导图、态势图）上屏与导出前经 `sanitizeSvg`（DOMParser 清洗 `<script>`/`foreignObject`/所有 `on*` 事件属性/外部 href 图片）。
+- **旧追问轮号**：0.4.x 遗留无 `turn` 字段的 followups 在生成 prompt 历史时按原数组下标补轮号（不再从 1 重排导致与「本轮第 N 轮」矛盾）。
+
+### UI 改版（研判详情弹层 + 交互）
+- **BLUF 首屏行动流**：弹层加宽至 1040px；顶部锚点导航（结论/建议/发现/追问/态势图/背景档案）→ 结论 Hero 卡（状态与置信度徽标、大字结论、执行摘要、指标卡、单行引用信任条、「采纳建议 / 否决 / 红队复核 / 应用 AI 修订」操作条）→ **建议卡置顶** → 发现（critical/major 展开，minor/info 折叠）→ 追问时间线 → 折叠背景档案（任务卡/变量表/局限/全部引用/历史/运行记录/态势图）。旧版核心建议要滚动数屏才能看到。
+- **追问体验**：问题加粗深底、答案分段换行（`white-space` 保留段落）；推荐追问 chip 点击**只填入输入框并聚焦**（不再误触直接发送）；输入框实时存草稿，后台 busy 轮询或追问完成重绘后**草稿不丢、滚动位置不变**；追问失败在追问区**内联显示完整错误原因与重试按钮**（不再静默丢失）；底部吸底追问栏。移除仅引用类重复的质量提示。
+- **引用徽标四态区分**：✓ 行号已核 / △ 仅核文件（§小节或 JSON 键）/ ✗ 未通过 / 外 外部手册知识库 / 源 运行时数据源；内层悬停提示显示真实核验说明（不再写死「行号在范围内」）。
+- **细节与可访问性**：变量表判据人类可读格式化（如 `≤ 1e-3 1（warn ≤ 1e-2 1）`）不再裸 JSON，值不重复单位（消除 `1023 K K`），表格外包 `.tablewrap` 且折行；任务卡引用也带核验徽标；「自动研判(全局)」明确文案与 `role="switch"` + `envHardOff` 可见提示「环境变量锁定」；路线图宽弹层顶部加「深/浅色切换」按钮，窄屏下弹层头部按钮自动换行不挤出关闭键；采纳/应用/红队按钮带 pending 态，反馈 toast 改中文；浅深色 `--dim`/`--muted` 对比度调至 ≥4.5:1；态势图通过 `--text/--surface/--border` 映射跟随主题。顶栏版本号改为 v0.5。
+
+### 测试
+- 新增 `selftest/advisor-audit-fixes-test.mjs`（21 条对抗审查后端回归）、`selftest/advisor-ui-e2e-test.mjs` + `selftest/_ui-e2e-server.mjs`（无头 Playwright 真实浏览器 11 条交互/安全/排版断言，无 Edge 自动 SKIP），扩充 `advisor-verify-test.mjs`（34 条）与 `advisor-test.mjs`（125 条）。
+
 ## 0.5.0 — 2027-01-02
 
 主题「可信 · 可对话 · 可闭环」：AI 研判的引用可确定性核验、自动研判只在有意义变化时触发并可由页面开关、追问带上下文、采纳有对账。向后兼容：仅新增字段与文件，不改动既有数据结构语义；`promptVersion` 升级为 `advisor-v3`（旧 advice 无需迁移）。

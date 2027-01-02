@@ -10,14 +10,12 @@ export function computeGci(input) {
   const r21 = h2 / h1, r32 = h3 / h2
   const e21 = f2 - f1, e32 = f3 - f2
   if (Math.abs(e21) < 1e-30 || Math.abs(e32) < 1e-30 || r21 <= 1 || r32 <= 1) return null
-  const s = e32 * r32 / (e21) // s = (e32/r32^(p-1)? standard): r^p = e32/(r21? ) -> use log formula with sgn
-  const signE = (e32 / e21 > 0) ? 1 : -1
-  const q = (e32 / (e21 * (Math.pow(r32, 1) - signE)))
-  const pEst = (e32 / e21 > 0) ? Math.abs(Math.log(Math.abs(e32 / e21)) / Math.log((r32 + r21) / 2)) : null
   // 非等比网格的 ASME V&V20 迭代求解 p：e32/e21 = (r32^p - 1) / (r21^p - 1) * r32? -> standard form:
   // f3-f2 = C*(h3^p - h2^p), f2-f1 = C*(h2^p - h1^p). Solve numerically for p > 0.
-  let p = (input.p && Number.isFinite(Number(input.p))) ? Number(input.p) : 2
-  if (!input.p) {
+  if (e21 * e32 < 0) return null // 非单调（振荡收敛）：不做单调 Richardson 外推，宁缺毋滥不出 GCI
+  const pIn = Number(input.p)
+  let p = (input.p !== undefined && Number.isFinite(pIn) && pIn > 0 && pIn <= 20) ? pIn : 2
+  if (!(input.p !== undefined && Number.isFinite(pIn) && pIn > 0 && pIn <= 20)) {
     const target = e32 / e21
     const gFun = (pp) => (Math.pow(h3, pp) - Math.pow(h2, pp)) / (Math.pow(h2, pp) - Math.pow(h1, pp)) - target
     let lo = 0.05, hi = 20, glo = gFun(lo), ghi = gFun(hi)
@@ -36,6 +34,7 @@ export function computeGci(input) {
     { h: h2, value: f2, label: 'medium' },
     { h: h1, value: f1, label: 'fine' },
   ]
+  if (!Number.isFinite(p) || p <= 0 || !Number.isFinite(phiExt) || !Number.isFinite(gciFine) || gciFine < 0) return null
   const spec = {
     hLabel: input.hLabel || '特征网格尺寸 h',
     yLabel: input.yLabel || input.quantity || '关注量 phi',

@@ -10,7 +10,7 @@
 <header class="top">
   <div class="brand">
     <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M4 6.5v4M7 4.5v7M10 8v2.5M13 7v4"/></svg>
-    仿真总台<small>SIM-DESK · v0.4</small>
+    仿真总台<small>SIM-DESK · v0.5</small>
   </div>
   <div class="stamp" id="stamp">加载中…</div>
   <div class="spacer"></div>
@@ -85,7 +85,7 @@
   <div class="modal-body" id="adv-body"></div>
 </div></div>
 <div class="modal" id="adv-map-modal" hidden><div class="modal-bg" data-close-map="1"></div><div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="adv-map-title" style="width:min(1360px,96vw)">
-  <div class="modal-head"><b id="adv-map-title">AI 参谋 · 思维导图</b><span class="spacer"></span><button class="btn" type="button" id="adv-map-refresh" hidden title="忽略缓存重新生成（force）">重新生成</button><button class="btn" type="button" id="adv-map-svg">导出 SVG</button><button class="btn" type="button" id="adv-map-close">关闭</button></div>
+  <div class="modal-head"><b id="adv-map-title">AI 参谋 · 思维导图</b><span class="spacer"></span><button class="btn" type="button" id="adv-map-theme" hidden title="切换研究路线图浅色/深色主题（命中缓存不重新跑模型）">深/浅色</button><button class="btn" type="button" id="adv-map-refresh" hidden title="忽略缓存重新生成（force）">重新生成</button><button class="btn" type="button" id="adv-map-svg">导出 SVG</button><button class="btn" type="button" id="adv-map-close">关闭</button></div>
   <div class="modal-body" id="adv-map-body"></div>
 </div></div>
 <div class="modal" id="llm-modal" hidden><div class="modal-bg" data-close-llm="1"></div><div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="llm-title" style="width:min(560px,100%)">
@@ -694,18 +694,20 @@
       + ((s.task || a) ? '<button class="btn" type="button" data-adv="detail">详情 / 历史</button>' : '')
       + (s.mindmap ? '<button class="btn" type="button" data-adv="mindmap">思维导图</button>' : '')
       + ((s.task || a) ? '<button class="btn" type="button" data-adv="roadmap">研究路线图</button>' : '')
-      + ((s.task || a) ? '<button class="btn" type="button" data-adv="roadmap-dark">路线图·深色</button>' : '')
-      + '<button class="btn" type="button" data-adv-auto-toggle="1"' + (s.auto && s.auto.envHardOff ? ' disabled title="环境变量 SIMDESK_ADVISOR_AUTO=0 硬关"' : '') + '>自动研判：' + ((s.auto && s.auto.enabled) ? '开' : '关') + '</button>'
+      + '<button class="btn" type="button" data-adv-auto-toggle="1" role="switch" aria-checked="' + ((s.auto && s.auto.enabled) ? 'true' : 'false') + '"' + (s.auto && s.auto.envHardOff ? ' disabled title="环境变量 SIMDESK_ADVISOR_AUTO=0 或启动配置硬关"' : '') + '>' + ((s.auto && s.auto.envHardOff) ? '自动研判(全局)：环境变量锁定' : ('自动研判(全局)：' + ((s.auto && s.auto.enabled) ? '开' : '关'))) + '</button>'
       + '</div>';
-    h += '<div class="adv-meta">自动触发仅在状态恶化/恢复、门禁失败数或阶段变化、新 run 时触发' + (s.auto && s.auto.lastAutoAt ? ' · 上次自动研判：' + esc(String(s.auto.lastAutoAt).replace('T', ' ').slice(0, 19)) : '') + '</div>';
+    h += '<div class="adv-meta">全局开关：开启后仅对状态恶化/恢复、门禁或阶段变化、新 run 自动研判（不影响手动点「研判」）' + (s.auto && s.auto.lastAutoAt ? ' · 上次自动研判：' + esc(String(s.auto.lastAutoAt).replace('T', ' ').slice(0, 19)) : '') + '</div>';
     box.innerHTML = h;
     var autoBtn = box.querySelector('[data-adv-auto-toggle]');
     if (autoBtn) autoBtn.addEventListener('click', function () {
+      if (autoBtn.disabled) return;
       var next = !(s.auto && s.auto.enabled);
-      post('advisor/auto', { enabled: next }).then(function () {
-        toast('自动研判已' + (next ? '开启' : '关闭'), 'ok');
+      autoBtn.disabled = true;
+      post('advisor/auto', { enabled: next }).then(function (j) {
+        if (!j || j.ok === false) { toast('未开启：' + ((j && j.error) || '自动研判被禁用'), 'bad'); autoBtn.disabled = false; return; }
+        toast('自动研判（全局）已' + (j.enabled ? '开启' : '关闭'), 'ok');
         loadAdvisor(CURRENT);
-      }).catch(function (e) { toast('切换失败：' + e.message, 'bad'); });
+      }).catch(function (e) { autoBtn.disabled = false; toast('切换失败：' + e.message, 'bad'); });
     });
     Array.prototype.forEach.call(box.querySelectorAll('[data-adv]'), function (b) {
       b.addEventListener('click', function () {
@@ -750,210 +752,419 @@
     }).catch(function (e) { toast('启动失败：' + e.message, 'bad'); });
   }
   function advList(items, fmt) { if (!items || !items.length) return '<div class="loading">无</div>'; return '<ul class="adv-ul">' + items.map(function (x) { return '<li>' + fmt(x) + '</li>'; }).join('') + '</ul>'; }
+
+  // ---------- 0.5.1 UI 重构：草稿/轮次跟踪状态、阈值格式化、SVG 清洗、徽标映射 ----------
+  var ADV_DRAFT = {}, ADV_FU_TRACK = {}, ADV_MODAL_PREV_FOCUS = null, ADV_DETAIL_LOADING_ID = '';
+  function advFindCiteItem(raw, cc) {
+    var items = (cc && cc.items) || [];
+    var t = String(raw == null ? '' : raw).trim();
+    var t300 = t.slice(0, 1000);
+    for (var i = 0; i < items.length; i++) { if (items[i].raw === t || items[i].raw === t300) return items[i]; }
+    return null;
+  }
+  function advCiteBadge(it) {
+    if (!it) return '<span class="cite-badge" title="未在服务端核验列表内（子集或未收录引用）">—</span>';
+    if (it.status === 'verified') {
+      var onlyFile = it.note && /not line-checked|section reference/.test(it.note);
+      var tip = onlyFile ? (it.note || '仅核文件存在，未核行号') : ('已核：文件存在且行号在范围内' + (it.line ? ('（' + it.line + '）') : ''));
+      return '<span class="cite-badge ' + (onlyFile ? 'partial' : 'ok') + '" title="' + esc(tip) + '">' + (onlyFile ? '△' : '✓') + '</span>';
+    }
+    if (it.status === 'unverified') return '<span class="cite-badge bad" title="' + esc(it.note || '未通过核验') + '">✗</span>';
+    if (it.status === 'source') return '<span class="cite-badge src" title="运行时数据源（数值来自实时看板/求解器/工具，非文件引用）">源</span>';
+    return '<span class="cite-badge ext" title="外部手册/知识库引用（本地不核）">外</span>';
+  }
   function advCiteItemHtml(raw, it) {
-    if (!it) return '<span class="cite-item"><span class="cite-badge" title="未核验">—</span> ' + esc(raw) + '</span>';
-    var b = it.status === 'verified' ? '<span class="cite-badge ok" title="已核：文件存在且行号在范围内">✓</span>' : (it.status === 'unverified' ? '<span class="cite-badge bad" title="' + esc(it.note || '未核实') + '">✗</span>' : '<span class="cite-badge ext" title="外部/运行时来源（本地不核）">外</span>');
-    return '<span class="cite-item" title="' + esc(it.note || (it.file || '') + (it.line ? ':' + it.line : '')) + '">' + b + ' ' + esc(raw) + '</span>';
+    return '<span class="cite-item" title="' + esc(it ? (it.note || ((it.file || '') + (it.line ? ':' + it.line : '')) || it.raw) : String(raw || '')) + '">' + advCiteBadge(it) + '<span class="cite-txt">' + esc(String(raw == null ? '' : raw)) + '</span></span>';
   }
   function advCitesHtml(list, cc) {
     if (!list || !list.length) return '';
-    var items = (cc && cc.items) || [];
-    return list.map(function (c) {
-      var t = String(c || '').trim();
-      var it = null;
-      for (var i = 0; i < items.length; i++) { if (items[i].raw === t) { it = items[i]; break; } }
-      return advCiteItemHtml(c, it);
-    }).join(' ; ');
+    return list.map(function (c) { return advCiteItemHtml(c, advFindCiteItem(c, cc)); }).join(' ');
   }
-  function openAdvDetail() {
+  function advFmtThreshold(th, unit) {
+    if (!th || typeof th !== 'object') return '—';
+    var u = unit ? (' ' + unit) : '';
+    function n(v) { return advFmtVal(v); }
+    if (th.expect !== undefined && (th.expect === true || th.expect === false)) return '期望 ' + (th.expect ? '是(true)' : '否(false)');
+    if (th.op === 'lte') { var s1 = '≤ ' + n(th.ok) + u; if (th.warn !== undefined) s1 += '（warn ≤ ' + n(th.warn) + u + '）'; return s1; }
+    if (th.op === 'gte') { var s2 = '≥ ' + n(th.ok) + u; if (th.warn !== undefined) s2 += '（warn ≥ ' + n(th.warn) + u + '）'; return s2; }
+    if (th.op === 'range') return (th.min !== undefined ? n(th.min) : '−∞') + ' – ' + (th.max !== undefined ? n(th.max) : '+∞') + u;
+    var keys = Object.keys(th).filter(function (k) { return k !== 'op'; });
+    return keys.length ? keys.map(function (k) { return k + '=' + n(th[k]); }).join(', ') : '—';
+  }
+  function advFmtWatchVal(v) {
+    var val = advFmtVal(v && v.value);
+    var u = String((v && v.unit) || '').trim();
+    if (!u) return val;
+    // 避免 "1023 K K" / "62.5 %" 这类字符串值末尾已带相同单位时再拼一次
+    var sval = String(val).replace(/\s+/g, '');
+    if (sval.toLowerCase().indexOf(u.toLowerCase()) === sval.length - u.length && u.length > 0) return val;
+    return val + ' ' + u;
+  }
+  function advKvRow(label, text, labelCls) {
+    if (!text) return '';
+    return '<div class="adv-kv"><span class="kv-l ' + (labelCls || '') + '">' + esc(label) + '</span><span class="kv-r">' + esc(text) + '</span></div>';
+  }
+  function advTextLines(text) {
+    return String(text == null ? '' : text).split(/\n+/).filter(function (s) { return s.trim() }).map(function (p) { return '<p class="adv-p">' + esc(p.trim()) + '</p>'; }).join('');
+  }
+  // SVG 上屏前白名单清洗：去 script/foreignObject/事件属性/外部 href，防 LLM 影响 id 字段触发属性注入
+  function sanitizeSvg(markup) {
+    var xml = String(markup || '');
+    try {
+      if (typeof DOMParser === 'function') {
+        var doc = new DOMParser().parseFromString(xml, 'image/svg+xml');
+        if (doc.querySelector('parsererror')) throw new Error('svg parse error');
+        var killTags = ['script', 'foreignobject', 'iframe', 'object', 'embed', 'audio', 'video'];
+        Array.prototype.slice.call(doc.querySelectorAll('*')).forEach(function (el) {
+          var tn = String(el.tagName || '').toLowerCase();
+          if (killTags.indexOf(tn) >= 0) { if (el.parentNode) el.parentNode.removeChild(el); return; }
+          Array.prototype.slice.call(el.attributes || []).forEach(function (at) {
+            var an = String(at.name || '').toLowerCase(), av = String(at.value || '').trim().toLowerCase();
+            if (an.indexOf('on') === 0 || an === 'srcdoc' || an === 'formaction') { el.removeAttribute(at.name); return; }
+            if ((an === 'href' || an === 'xlink:href') && (av.indexOf('http:') === 0 || av.indexOf('https:') === 0 || av.indexOf('javascript:') === 0 || av.indexOf('data:') === 0 || av.indexOf('//') === 0)) { el.removeAttribute(at.name); return; }
+            if (an === 'style' && (av.indexOf('expression(') >= 0 || av.indexOf('javascript:') >= 0 || /url\(\s*['"]?https?:/.test(av))) { el.removeAttribute(at.name); return; }
+          });
+        });
+        return new XMLSerializer().serializeToString(doc.documentElement);
+      }
+    } catch (e) {}
+    return xml.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '').replace(/\son[a-zA-Z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/g, '').replace(/\s(?:href|xlink:href)\s*=\s*("(?!#)[^"]*"|'(?!#)[^']*')/gi, '');
+  }
+  function renderRoadmapSvgSafe(svgText, titleText, metaText) {
+    var body = $('#adv-map-body'); if (!body) return;
+    body.innerHTML = '<div class="adv-map-wrap">' + sanitizeSvg(svgText) + '</div>' + (metaText ? '<div class="adv-map-meta">' + esc(metaText) + '</div>' : '');
+    var t = $('#adv-map-title'); if (t && titleText) t.textContent = titleText;
+    var m = $('#adv-map-modal'); if (m) m.hidden = false;
+    syncModalOpen();
+  }
+  window.renderRoadmapSvgSafe = renderRoadmapSvgSafe;
+  window.sanitizeSvg = sanitizeSvg;
+
+  function advStatusChipCls(st) { return ['ok', 'warn', 'bad'].indexOf(st) >= 0 ? st : ''; }
+
+  function openAdvDetail(opts) {
+    opts = opts || {};
     var s = ADVISOR[CURRENT];
     if (!s || s.ok === false) { toast('还没有可显示的 AI 参谋状态', 'bad'); return; }
+    var kase = CURRENT;
+    var modal = $('#adv-modal');
+    var wasOpen = modal && !modal.hidden;
+    var oldSc = (wasOpen && modal.querySelector('.modal-box')) ? modal.querySelector('.modal-box').scrollTop : 0;
+    if (!wasOpen) ADV_MODAL_PREV_FOCUS = document.activeElement;
+    // 保留未发送草稿（input 事件已同步，兜底再读一次 DOM 值）
+    var curQ = $('#adv-q');
+    if (wasOpen && curQ && document.activeElement === curQ) ADV_DRAFT[kase] = curQ.value;
+    var draft = ADV_DRAFT[kase] || '';
+
     var h = '';
     var a = s.advice;
+    var cc = s.citationCheck || null;
+    var cidMap = {};
+
     if (a) {
-      h += '<div class="adv-hero"><div class="bf-h">研判 · ' + esc(String(a.at || '').replace('T', ' ').slice(0, 19)) + (s.stale ? '（已过期）' : '') + '</div>';
-      h += '<div class="sline"><b>结论</b> ' + esc((a.verdict && a.verdict.summary) || '') + ' <span class="sm">（置信度 ' + esc((a.verdict && a.verdict.confidence) || '—') + '）</span></div>';
+      var ccTotal = cc && typeof cc.total === 'number' ? cc.total : 0;
+      var ccOnlyFile = cc && cc.items ? cc.items.filter(function (it) { return it.status === 'verified' && it.note && /not line-checked|section reference/.test(it.note); }).length : 0;
+      var confCls = (a.verdict && a.verdict.confidence) === 'high' ? 'ok' : ((a.verdict && a.verdict.confidence) === 'low' ? 'warn' : '');
+      var stLabel = a.status === 'accepted' ? '已采纳 · 待对账' : (a.status === 'rejected' ? '已否决' : '待采纳决定');
+      var stChip = a.status === 'accepted' ? '<span class="chip ok">' + stLabel + '</span>' : (a.status === 'rejected' ? '<span class="chip bad">' + stLabel + '</span>' : '<span class="chip">' + stLabel + '</span>');
+
+      h += '<div class="adv-anchor-bar"><a href="#adv-sec-hero" data-adv-anchor="adv-sec-hero">结论</a><a href="#adv-sec-recs" data-adv-anchor="adv-sec-recs">建议(' + ((a.recommendations || []).length) + ')</a><a href="#adv-sec-finds" data-adv-anchor="adv-sec-finds">发现(' + ((a.findings || []).length) + ')</a><a href="#adv-sec-fu" data-adv-anchor="adv-sec-fu">追问(' + ((a.followups || []).length) + ')</a><a href="#adv-sec-figs" data-adv-anchor="adv-sec-figs">态势图</a><a href="#adv-sec-arch" data-adv-anchor="adv-sec-arch">背景档案</a></div>';
+
+      h += '<div class="adv-hero" id="adv-sec-hero">';
+      h += '<div class="adv-hero-top"><span class="bf-h adv-h-inline">研判 · ' + esc(String(a.at || '').replace('T', ' ').slice(0, 19)) + '</span>' + stChip + '<span class="chip">置信度 ' + esc((a.verdict && a.verdict.confidence) || '—') + '</span>' + (s.stale ? '<span class="chip warn">研判后数据已变</span>' : '') + (s.busy ? '<span class="chip warn">运行中：' + esc(s.busy.kind || '') + '</span>' : '') + '</div>';
+      h += '<div class="adv-verdict-lg">' + esc((a.verdict && a.verdict.summary) || '') + '</div>';
       if (a.executiveSummary && a.executiveSummary.length) {
-        h += '<div class="adv-exec"><div class="bf-h">执行摘要</div><ol class="adv-exec-ul">' + a.executiveSummary.map(function (x, i) { return '<li' + (i === 0 ? ' class="lead"' : '') + '>' + esc(x) + '</li>'; }).join('') + '</ol></div>';
+        h += '<ol class="adv-exec-ul compact">' + a.executiveSummary.slice(0, 4).map(function (x, i) { return '<li' + (i === 0 ? ' class="lead"' : '') + '>' + esc(x) + '</li>'; }).join('') + '</ol>';
       }
       if (a.keyMetrics && a.keyMetrics.length) {
         h += '<div class="adv-km-row">' + a.keyMetrics.map(function (k) {
-          return '<div class="adv-km st-' + esc(k.status || 'unknown') + '"><div class="km-name">' + esc(k.name) + '</div><div class="km-val">' + esc(k.value) + (k.unit ? ' <span class="km-unit">' + esc(k.unit) + '</span>' : '') + '</div><div class="km-tgt">目标 ' + esc(k.target || '—') + '</div></div>';
+          return '<div class="adv-km st-' + (['ok', 'warn', 'bad'].indexOf(k.status) >= 0 ? k.status : 'unknown') + '"><div class="km-name">' + esc(k.name) + '</div><div class="km-val">' + esc(k.value) + (k.unit ? ' <span class="km-unit">' + esc(k.unit) + '</span>' : '') + '</div><div class="km-tgt">目标 ' + esc(k.target || '—') + '</div></div>';
         }).join('') + '</div>';
       }
-      var cc0 = s.citationCheck;
-      if (cc0 && typeof cc0.total === 'number') {
-        h += '<div class="adv-meta cite-summary">引用 ' + cc0.total + ' 处 · 已核 ' + cc0.verified + ' · 未核 ' + cc0.unverified + ' · 外部 ' + cc0.external + ' <span class="sm">（✓ 文件存在且行号在范围内；✗ 未通过；外 外部手册/知识库/运行时来源；仅核位置不代语义审查）</span></div>';
+      if (ccTotal) {
+        var cOther = Math.max(0, ccTotal - (cc.verified || 0) - (cc.unverified || 0) - (cc.external || 0));
+        h += '<div class="adv-trust"><span><b>引用 ' + ccTotal + '</b></span>'
+          + '<span class="ok-t" title="文件存在且行号在范围内">✓ 已核 ' + Math.max(0, (cc.verified || 0) - ccOnlyFile) + '</span>'
+          + (ccOnlyFile ? '<span class="dim-t" title="仅核文件存在（章节/JSON键引用），未核行号">△ 仅核文件 ' + ccOnlyFile + '</span>' : '')
+          + '<span class="' + ((cc.unverified || 0) ? 'bad-t' : 'dim-t') + '" title="文件不存在/行号越界/格式无法识别">✗ 未通过 ' + (cc.unverified || 0) + '</span>'
+          + '<span class="dim-t" title="外部手册与知识库">外 ' + (cc.external || 0) + '</span>'
+          + '<span class="dim-t" title="仅核文件与行号位置，语义审查由红队复核">仅核位置不代语义审查</span></div>';
       }
-      if (s.acceptedPending && s.acceptedPending.length) {
-        h += '<div class="adv-rec"><div><b>已采纳 · 待对账（' + s.acceptedPending.length + '）</b></div>' + s.acceptedPending.map(function (p) {
-          return '<div class="sline sm">' + esc(p.recommendationId || '建议') + '：' + esc(p.action || '') + (p.acceptance ? ' <span class="sm">｜验收判据：' + esc(p.acceptance) + '</span>' : '') + (p.stale ? ' <span class="chip warn">采纳后数据已变 · 待复核</span>' : '') + '</div>';
-        }).join('') + '</div>';
+      // 主操作条上移（不再埋在末尾）
+      h += '<div class="adv-hero-acts"><button class="btn ' + (a.status === 'accepted' ? '' : 'primary') + '" type="button" data-adv-fb="accepted" data-adv-id="' + esc(a.id) + '"' + (a.status === 'accepted' ? ' disabled' : '') + '>✓ 采纳建议</button>'
+        + '<button class="btn" type="button" data-adv-fb="rejected" data-adv-id="' + esc(a.id) + '"' + (a.status === 'rejected' ? ' disabled' : '') + '>否决</button>'
+        + '<button class="btn" type="button" data-adv-redteam="' + esc(a.id) + '"' + (s.busy ? ' disabled' : '') + '>' + (a.redteam ? '重新红队复核' : '红队复核') + '</button>';
+      var hasUpdTop = (a.watchUpdates && a.watchUpdates.length) || a.taskUpdates;
+      if (hasUpdTop && !(a.applied && (a.applied.watch || a.applied.task))) {
+        h += '<button class="btn" type="button" data-adv-apply="all" data-adv-id="' + esc(a.id) + '">应用 AI 修订（待确认）</button>';
       }
       h += '</div>';
-    }
-    if (s.task) {
-      var t = s.task;
-      h += '<div class="bf-h">任务卡</div><div class="sline"><b>' + esc(t.kind || '') + '</b> · ' + esc(t.goal || '') + '</div>';
-      if (t.doneCriteria && t.doneCriteria.length) h += '<div class="bf-h">完成判据</div>' + advList(t.doneCriteria, function (d) { return esc(d.text || '') + (d.source ? ' <span class="sm">[' + esc(d.source) + ']</span>' : ''); });
-      if (t.physics) {
-        var ph = t.physics;
-        var parts = [];
-        if (ph.models && ph.models.length) parts.push('模型：' + ph.models.join('；'));
-        if (ph.assumptions && ph.assumptions.length) parts.push('假设：' + ph.assumptions.join('；'));
-        if (ph.mechanisms && ph.mechanisms.length) parts.push('机理：' + ph.mechanisms.join('；'));
-        if (parts.length) h += '<div class="bf-h">物理</div><div class="sline">' + esc(parts.join(' ｜ ')) + '</div>';
+      h += '</div>';
+
+      // 已采纳 · 待对账折叠卡（不在 hero 里平铺长墙）
+      if (s.acceptedPending && s.acceptedPending.length) {
+        var staleCnt = s.acceptedPending.filter(function (p) { return p.stale; }).length;
+        h += '<details class="adv-card-det adv-pending-det"><summary>已采纳 · 待对账汇总（' + s.acceptedPending.length + ' 项' + (staleCnt ? '，<b class="warn-t">' + staleCnt + ' 项采纳后数据已变</b>' : '') + '）</summary><div class="adv-det-body">'
+          + s.acceptedPending.map(function (p) {
+            return '<div class="adv-pend-row"><div class="sline"><b>' + esc(p.recommendationId || '整份建议') + '</b> ' + esc(p.action || '') + '</div>' + (p.acceptance ? '<div class="adv-sub">验收判据：' + esc(p.acceptance) + '</div>' : '') + (p.stale ? '<span class="chip warn">采纳后数据已变 · 待复核</span>' : '') + '</div>';
+          }).join('') + '</div></details>';
       }
-      if (t.constraints && t.constraints.length) h += '<div class="bf-h">约束</div>' + advList(t.constraints, function (x) { return esc(x); });
-      if (t.knownIssues && t.knownIssues.length) h += '<div class="bf-h">已知问题</div>' + advList(t.knownIssues, function (k) { return '<span class="chip ' + (k.severity === 'high' ? 'bad' : (k.severity === 'medium' ? 'warn' : '')) + '">' + esc(k.severity || '') + '</span> ' + esc(k.what || '') + (k.evidence ? ' <span class="sm">[' + esc(k.evidence) + ']</span>' : ''); });
-      if (t.citations && t.citations.length) h += '<div class="bf-h">引用</div><div class="ev">' + t.citations.map(esc).join('<br>') + '</div>';
-    }
-    if (s.watch && s.watch.variables && s.watch.variables.length) {
-      h += '<div class="bf-h">关键变量表</div><table class="adv-tbl"><thead><tr><th>变量</th><th>值</th><th>状态</th><th>判据</th><th>来源</th></tr></thead><tbody>';
-      s.watch.variables.forEach(function (v) {
-        h += '<tr><td>' + esc(v.name) + '<div class="sm">' + esc(v.kind || '') + (v.why ? ' · ' + esc(v.why) : '') + '</div></td><td>' + esc(advFmtVal(v.value)) + (v.unit ? ' ' + esc(v.unit) : '') + '</td><td><span class="chip ' + advChipCls(v.status) + '">' + esc(v.status || '') + '</span></td><td>' + esc(v.threshold ? JSON.stringify(v.threshold) : '—') + '</td><td class="sm">' + esc((v.source && v.source.type || '') + ':' + (v.source && v.source.locator || '')) + '</td></tr>';
-      });
-      h += '</tbody></table>';
-    }
-    if (a) {
-      h += '<div class="bf-h">证据与细节' + (s.stale ? ' · 已过期' : '') + '</div>';
-      var _cites = (a.citations || []).slice();
-      (a.findings || []).forEach(function (f) { (f.citations || []).forEach(function (c) { _cites.push(c); }); });
-      (a.observations || []).forEach(function (o) { if (o.source) _cites.push(o.source); });
-      var _src = {};
-      _cites.forEach(function (c) { var k = String(c || '').split(/[:；(]/)[0].trim(); if (k) _src[k] = 1; });
-      h += '<div class="adv-meta">研判于 ' + esc(String(a.at || '').replace('T', ' ').slice(0, 19)) + ' · 置信度 ' + esc((a.verdict && a.verdict.confidence) || '—') + ' · 引用来源 ' + Object.keys(_src).length + ' 个 · 发现 ' + ((a.findings || []).length) + ' 条 · 建议 ' + ((a.recommendations || []).length) + ' 条' + (a.trigger ? ' · 触发 ' + esc(a.trigger) : '') + (s.stale ? '（已过期）' : '') + '</div>';
-      if (a.sinceLast && a.sinceLast.length) h += '<div class="adv-since"><div class="bf-h">与上次研判相比</div>' + advList(a.sinceLast, function (x) { return esc(x); }) + '</div>';
-      if (a.observations && a.observations.length) h += '<div class="bf-h">观察</div>' + advList(a.observations, function (o) { return esc(o.text || '') + (o.source ? ' <span class="sm">[' + esc(o.source) + ']</span>' : ''); });
-      if (a.inferences && a.inferences.length) h += '<div class="bf-h">推断</div>' + advList(a.inferences, function (o) { return esc(o.text || '') + (o.confidence ? ' <span class="sm">（' + esc(o.confidence) + '）</span>' : '') + (o.basis ? ' <span class="sm">依据：' + esc(o.basis) + '</span>' : ''); });
-      if (a.findings && a.findings.length) {
-        h += '<div class="bf-h">发现（' + a.findings.length + '）</div>';
-        a.findings.forEach(function (f) {
-          h += '<div class="adv-finding sev-' + esc(f.severity || 'minor') + '"><div><span class="chip">' + esc(f.severity || '') + '</span> <b>' + esc(f.id) + ' ' + esc(f.title || '') + '</b> <span class="sm">置信度 ' + esc(f.confidence || '—') + '</span></div>'
-            + (f.observation ? '<div class="sline sm"><b>观察</b> ' + esc(f.observation) + '</div>' : '')
-            + (f.criterion ? '<div class="sline sm"><b>判据</b> ' + esc(f.criterion) + '</div>' : '')
-            + (f.assessment ? '<div class="sline sm"><b>评估</b> ' + esc(f.assessment) + '</div>' : '')
-            + ((f.citations && f.citations.length) ? '<div class="sline sm"><b>引用</b> ' + advCitesHtml(f.citations, s.citationCheck) + '</div>' : '')
-            + '</div>';
-        });
-      }
+
+      // ② 建议排在发现与背景材料之前
       if (a.recommendations && a.recommendations.length) {
-        h += '<div class="bf-h">建议（' + a.recommendations.length + '）</div>';
+        h += '<div class="bf-h" id="adv-sec-recs">建议（' + a.recommendations.length + '）<span class="bf-h-sub">动作 · 预期 · 验证判据 · 停止条件</span></div>';
         a.recommendations.forEach(function (r) {
-          h += '<div class="adv-rec"><div><span class="chip ' + (r.priority === 'P0' ? 'warn' : '') + '">' + esc(r.priority || '') + '</span> <b>' + esc(r.id) + '</b> ' + esc(r.action || '') + '</div>'
-            + (r.expected ? '<div class="sline sm"><b>预期</b> ' + esc(r.expected) + '</div>' : '')
-            + (r.acceptance ? '<div class="sline sm"><b>验证判据</b> ' + esc(r.acceptance) + '</div>' : '')
-            + (r.stopCondition ? '<div class="sline sm"><b>停止条件</b> ' + esc(r.stopCondition) + '</div>' : '')
-            + ((r.citations && r.citations.length) ? '<div class="sline sm"><b>引用</b> ' + advCitesHtml(r.citations, s.citationCheck) + '</div>' : '')
+          var accForR = (s.acceptedPending || []).filter(function (p) { return p.adviceId === a.id && (!p.recommendationId || p.recommendationId === r.id); })[0];
+          var relNote = null;
+          if (a.reconcileNotes) {
+            (a.reconcileNotes || []).forEach(function (nt) { if (nt.indexOf(r.id) >= 0) relNote = nt; });
+          }
+          h += '<div class="adv-rec adv-rec-card"><div class="adv-card-h"><span class="chip ' + (r.priority === 'P0' ? 'warn' : (r.priority === 'P1' ? '' : '')) + '">' + esc(r.priority || 'P1') + '</span> <b class="rec-id">' + esc(r.id) + '</b> <span class="rec-act">' + esc(r.action || '') + '</span></div>'
+            + '<div class="adv-rec-side">' + (accForR ? (accForR.stale ? '<span class="chip warn">已采纳 · 待复核</span>' : '<span class="chip ok">已采纳 · 待对账</span>') : '') + '</div>'
+            + advKvRow('预期', r.expected) + advKvRow('验证判据', r.acceptance) + advKvRow('停止条件', r.stopCondition)
+            + (relNote ? '<div class="adv-recon-note">' + esc(relNote) + '</div>' : '')
+            + ((r.citations && r.citations.length) ? '<div class="adv-cite-line"><span class="kv-l">引用</span><span class="adv-cites-inline">' + advCitesHtml(r.citations, cc) + '</span></div>' : '')
             + '</div>';
         });
       }
-      var hasUpd = (a.watchUpdates && a.watchUpdates.length) || a.taskUpdates;
-      if (hasUpd && !(a.applied && (a.applied.watch || a.applied.task))) {
-        h += '<div class="bf-h">AI 建议的修订（待确认）</div>';
-        if (a.watchUpdates && a.watchUpdates.length) h += '<div class="sline sm"><b>变量表</b> ' + a.watchUpdates.map(function (u) { return esc(u.name || u.id) + '（' + esc((u.source && u.source.type) || '') + ':' + esc((u.source && u.source.locator) || '') + '）'; }).join('；') + '</div>';
-        if (a.taskUpdates) h += '<div class="sline sm"><b>任务卡</b> ' + esc(JSON.stringify(a.taskUpdates).slice(0, 260)) + '</div>';
-        h += '<div class="adv-acts"><button class="btn" type="button" data-adv-apply="all" data-adv-id="' + esc(a.id) + '">应用 AI 修订</button></div>';
-      } else if (a.applied && (a.applied.watch || a.applied.task)) {
-        h += '<div class="sline sm">AI 修订已应用：' + esc(JSON.stringify(a.applied)) + '</div>';
+
+      // ③ 发现：critical/major 展开，minor/info 折叠
+      if (a.findings && a.findings.length) {
+        h += '<div class="bf-h" id="adv-sec-finds">发现（' + a.findings.length + '）<span class="bf-h-sub">严重度 · 判据 · 评估</span></div>';
+        a.findings.forEach(function (f) {
+          var sev = ['critical', 'major', 'minor', 'info'].indexOf(f.severity) >= 0 ? f.severity : 'minor';
+          var inner = (f.observation ? advKvRow('观察', f.observation) : '')
+            + advKvRow('判据', f.criterion) + advKvRow('评估', f.assessment)
+            + ((f.citations && f.citations.length) ? '<div class="adv-cite-line"><span class="kv-l">引用</span><span class="adv-cites-inline">' + advCitesHtml(f.citations, cc) + '</span></div>' : '');
+          if (sev === 'critical' || sev === 'major') {
+            h += '<div class="adv-finding adv-rec-card sev-' + sev + '"><div class="adv-card-h"><span class="chip ' + (sev === 'critical' ? 'bad' : 'warn') + '">' + sev + '</span> <b class="rec-id">' + esc(f.id) + '</b> <span class="rec-act">' + esc(f.title || '') + '</span><span class="conf-tag">置信 ' + esc(f.confidence || '—') + '</span></div>' + inner + '</div>';
+          } else {
+            h += '<details class="adv-finding-min"><summary><span class="chip">' + sev + '</span> <b>' + esc(f.id) + '</b> ' + esc(f.title || '') + '</summary>' + inner + '</details>';
+          }
+        });
       }
-      h += '<div class="adv-acts"><button class="btn" type="button" data-adv-redteam="' + esc(a.id) + '"' + (s.busy ? ' disabled' : '') + '>' + (a.redteam ? '重新红队复核' : '红队复核') + '</button></div>';
+
+      if (a.reconcileNotes && a.reconcileNotes.length) {
+        h += '<details class="adv-card-det" open><summary>上次采纳 → 本次评估</summary><div class="adv-det-body">' + advList(a.reconcileNotes, function (x) { return esc(x); }) + '</div></details>';
+      }
+      // 红队复核摘要
       if (a.redteam) {
         var rt = a.redteam;
-        h += '<div class="bf-h">红队复核 <span class="chip ' + (rt.verdict === 'ok' ? 'ok' : (rt.verdict === 'revise' ? 'bad' : 'warn')) + '">' + esc(rt.verdict || '') + '</span> <span class="sm">' + esc(String(rt.at || '').replace('T', ' ').slice(0, 19)) + '</span></div>';
-        h += '<div class="sline sm">' + esc(rt.summary || '') + '</div>';
-        if (rt.checks && rt.checks.length) h += '<ul class="adv-ul">' + rt.checks.map(function (c) { return '<li><span class="chip ' + (c.status === 'pass' ? 'ok' : (c.status === 'fail' ? 'bad' : 'warn')) + '">' + esc(c.status || '') + '</span> ' + esc(c.item || '') + (c.note ? ' <span class="sm">— ' + esc(c.note) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
-        if (rt.issues && rt.issues.length) h += '<div class="sline sm"><b>问题</b> ' + rt.issues.map(esc).join('；') + '</div>';
+        h += '<details class="adv-card-det"' + (rt.verdict !== 'ok' ? ' open' : '') + '><summary>红队复核 <span class="chip ' + (rt.verdict === 'ok' ? 'ok' : (rt.verdict === 'revise' ? 'bad' : 'warn')) + '">' + esc(rt.verdict || '') + '</span> <span class="sm">' + esc(String(rt.at || '').replace('T', ' ').slice(0, 19)) + '</span></summary><div class="adv-det-body"><div class="sline">' + esc(rt.summary || '') + '</div>'
+          + ((rt.checks && rt.checks.length) ? '<ul class="adv-ul">' + rt.checks.map(function (c) { return '<li><span class="chip ' + (c.status === 'pass' ? 'ok' : (c.status === 'fail' ? 'bad' : 'warn')) + '">' + esc(c.status || '') + '</span> ' + esc(c.item || '') + (c.note ? ' <span class="sm">— ' + esc(c.note) + '</span>' : '') + '</li>'; }).join('') + '</ul>' : '')
+          + (rt.issues && rt.issues.length ? '<div class="sline bad-t"><b>问题：</b>' + rt.issues.map(esc).join('；') + '</div>' : '') + '</div></details>';
       }
-      if (a.reconcileNotes && a.reconcileNotes.length) h += '<div class="adv-since"><div class="bf-h">上次采纳 → 本次评估</div>' + advList(a.reconcileNotes, function (x) { return esc(x); }) + '</div>';
+      if (a.sinceLast && a.sinceLast.length) {
+        h += '<details class="adv-card-det"><summary>与上次研判相比（' + a.sinceLast.length + '）</summary><div class="adv-det-body">' + advList(a.sinceLast, function (x) { return esc(x); }) + '</div></details>';
+      }
+      if ((a.observations && a.observations.length) || (a.inferences && a.inferences.length)) {
+        h += '<details class="adv-card-det"><summary>观察（' + (a.observations || []).length + '）与推断（' + (a.inferences || []).length + '）</summary><div class="adv-det-body">'
+          + (a.observations || []).map(function (o) { return advKvRow('观察', (o.text || '') + (o.source ? ' [' + o.source + ']' : '')); }).join('')
+          + (a.inferences || []).map(function (o) { return advKvRow('推断', (o.text || '') + (o.confidence ? '（置信度 ' + o.confidence + '）' : '') + (o.basis ? ' 依据：' + o.basis : '')); }).join('') + '</div></details>';
+      }
+      // 追问区：时间线 + 正在回答 + 失败内联回执（数据在 <details> 之外保证可见）
+      h += '<div class="adv-fu-section" id="adv-sec-fu"><div class="bf-h">追问（' + ((a.followups || []).length) + ' 轮）<span class="bf-h-sub">自动携带最近 3 轮上下文</span></div>';
       if (a.followups && a.followups.length) {
-        h += '<div class="bf-h">追问时间线（' + a.followups.length + ' 轮）</div><div class="adv-fu-list">';
-        a.followups.forEach(function (f, idx) { h += '<div class="adv-fu"><div class="sline sm"><span class="chip">第 ' + esc(f.turn || (idx + 1)) + ' 轮</span> <b>问</b> ' + esc(f.q) + '</div><div class="sline"><b>答</b> ' + esc(f.a) + '</div></div>'; });
+        h += '<div class="adv-fu-list">';
+        a.followups.slice(-8).forEach(function (f, idx) {
+          h += '<div class="adv-fu-item"><div class="adv-fu-q"><span class="chip">第 ' + esc(f.turn || ((a.followups.length - Math.min(8, a.followups.length)) + idx + 1)) + ' 轮</span><span class="q-txt">' + esc(f.q) + '</span></div><div class="adv-fu-a">' + advTextLines(f.a) + '</div></div>';
+        });
         h += '</div>';
       }
-      if (a.suggestedQuestions && a.suggestedQuestions.length) h += '<div class="adv-sq"><span class="sm">可继续追问：</span>' + a.suggestedQuestions.map(function (q) { return '<button class="chip adv-sq-item" type="button" data-adv-sq="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div>';
-      h += '<div class="adv-ask"><input id="adv-q" placeholder="继续追问（会带上最近几轮）…（≤1000 字）" autocomplete="off"><button class="btn" type="button" data-adv-ask="' + esc(a.id) + '"' + (s.busy ? ' disabled' : '') + '>发送</button></div>';
-      if (a.limitations && a.limitations.length) h += '<div class="bf-h">局限 / 证据不足</div>' + advList(a.limitations, function (x) { return esc(x); });
-      if (a.citations && a.citations.length) h += '<div class="bf-h">引用（带核验结果）</div><div class="ev adv-cites">' + a.citations.map(function (c) { return advCiteItemHtml(c, ((s.citationCheck || {}).items || []).find(function (it) { return it.raw === String(c || '').trim(); })); }).join('<br>') + '</div>';
-      if (a.quality && a.quality.issues && a.quality.issues.length) h += '<div class="sline sm"><b>质量检查</b> ' + a.quality.issues.map(esc).join('；') + '</div>';
-      h += '<div class="adv-acts">'
-        + '<button class="btn" type="button" data-adv-fb="accepted" data-adv-id="' + esc(a.id) + '"' + (a.status === 'accepted' ? ' disabled' : '') + '>采纳</button>'
-        + '<button class="btn" type="button" data-adv-fb="rejected" data-adv-id="' + esc(a.id) + '"' + (a.status === 'rejected' ? ' disabled' : '') + '>否决</button>'
-        + '<span class="sm">当前状态：' + (a.status === 'accepted' ? '已采纳 · 待对账' : esc(a.status || 'pending')) + '</span></div>';
+      var trk = ADV_FU_TRACK[kase];
+      var fuRuns = (s.runs || []).filter(function (r) { return r && r.kind === 'followup'; });
+      var isFuBusy = s.busy && (s.busy.kind === 'followup' || (trk && s.busy.runId === trk.runId));
+      if (isFuBusy) {
+        var pendQ = trk && trk.q ? trk.q : '上一条追问';
+        h += '<div class="adv-fu-pending"><span class="chip warn">思考中</span> AI 正在回答「' + esc(pendQ.slice(0, 80)) + '」，回答期间可先在下方输入下一条草稿（不会被清空）。</div>';
+      }
+      var lastFailFu = null;
+      for (var fi = 0; fi < fuRuns.length; fi++) {
+        if (fuRuns[fi].status === 'failed') { lastFailFu = fuRuns[fi]; break; }
+      }
+      var latestFuAt = (a.followups && a.followups.length) ? String(a.followups[a.followups.length - 1].at || '') : '';
+      if (lastFailFu && (!trk || !trk.ok) && (!latestFuAt || String(lastFailFu.startedAt || '') > latestFuAt || (trk && lastFailFu.id === trk.runId))) {
+        h += '<div class="adv-fu-error"><b>追问失败：</b>' + esc(lastFailFu.error || 'AI 子代理未返回有效结果') + (trk && trk.q ? '<div style="margin-top:6px"><button class="btn" type="button" data-adv-retry-q="' + esc(trk.q) + '">重新填入该问题</button></div>' : '') + '</div>';
+      }
+      if (a.suggestedQuestions && a.suggestedQuestions.length) {
+        h += '<div class="adv-sq"><span class="adv-sub">推荐追问（点击填入输入框，确认后发送）：</span><div class="adv-sq-chips">' + a.suggestedQuestions.map(function (q) { return '<button class="chip adv-sq-item" type="button" data-adv-sq="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div></div>';
+      }
+      h += '</div>';
+
+      // 背景档案（任务卡/变量表/局限/引用）全部折叠放到建议与发现之后
+      h += '<div id="adv-sec-arch">';
+      if (s.task || (s.watch && s.watch.variables && s.watch.variables.length)) {
+        h += '<details class="adv-card-det"><summary>任务卡与背景档案（完成判据 / 物理约束 / 已知问题 / 关键变量表）</summary><div class="adv-det-body">';
+        if (s.task) {
+          var t = s.task;
+          h += '<div class="sline"><b>' + esc(t.kind || '') + '</b> · ' + esc(t.goal || '') + '</div>';
+          if (t.doneCriteria && t.doneCriteria.length) h += '<div class="bf-h">完成判据</div>' + advList(t.doneCriteria, function (d) { return esc(d.text || '') + (d.source ? ' <span class="sm">[' + esc(d.source) + ']</span>' : ''); });
+          if (t.physics) {
+            var ph = t.physics;
+            h += (ph.models && ph.models.length ? advKvRow('模型', ph.models.join('；')) : '') + (ph.assumptions && ph.assumptions.length ? advKvRow('假设', ph.assumptions.join('；')) : '') + (ph.mechanisms && ph.mechanisms.length ? advKvRow('机理', ph.mechanisms.join('；')) : '');
+          }
+          if (t.constraints && t.constraints.length) h += '<div class="bf-h">约束</div>' + advList(t.constraints, function (x) { return esc(x); });
+          if (t.knownIssues && t.knownIssues.length) h += '<div class="bf-h">已知问题（' + t.knownIssues.length + '）</div>' + advList(t.knownIssues, function (k) { return '<span class="chip ' + (k.severity === 'high' ? 'bad' : (k.severity === 'medium' ? 'warn' : '')) + '">' + esc(k.severity || '') + '</span> ' + esc(k.what || '') + (k.evidence ? ' <span class="sm">[' + esc(k.evidence) + ']</span>' : ''); });
+          if (t.citations && t.citations.length) h += '<div class="adv-cite-line"><span class="kv-l">引用</span><span class="adv-cites-inline">' + advCitesHtml(t.citations, cc) + '</span></div>';
+        }
+        if (s.watch && s.watch.variables && s.watch.variables.length) {
+          h += '<div class="bf-h">关键变量表</div><div class="tablewrap"><table class="adv-tbl"><thead><tr><th>变量</th><th>当前值</th><th>状态</th><th>判据</th><th>来源</th></tr></thead><tbody>';
+          s.watch.variables.forEach(function (v) {
+            h += '<tr><td><b>' + esc(v.name) + '</b>' + (v.why ? '<div class="adv-var-why">' + esc(v.why) + '</div>' : '') + '</td><td class="num">' + esc(advFmtWatchVal(v)) + '</td><td><span class="chip ' + advChipCls(v.status) + '">' + esc(v.status || '') + '</span></td><td>' + esc(advFmtThreshold(v.threshold, v.unit)) + '</td><td class="src">' + esc((v.source && v.source.type || '') + ':' + (v.source && v.source.locator || '')) + '</td></tr>';
+          });
+          h += '</tbody></table></div>';
+        }
+        h += '</div></details>';
+      }
+      h += '</div>'; // #adv-sec-arch
+
+      if (a.limitations && a.limitations.length) {
+        h += '<details class="adv-card-det"><summary>局限 / 证据不足（' + a.limitations.length + '）</summary><div class="adv-det-body">' + advList(a.limitations, function (x) { return esc(x); }) + '</div></details>';
+      }
+      if (a.citations && a.citations.length) {
+        h += '<details class="adv-card-det"><summary>全部引用（带核验徽标，共 ' + a.citations.length + '）</summary><div class="adv-det-body adv-cites-list">' + a.citations.map(function (c) { return '<div class="adv-cite-row">' + advCiteItemHtml(c, advFindCiteItem(c, cc)) + '</div>'; }).join('') + '</div></details>';
+      }
+      if (a.quality && a.quality.issues && a.quality.issues.length) {
+        var nonCiteIssues = a.quality.issues.filter(function (x) { return !String(x).indexOf('未核实引用 ') === false; });
+        nonCiteIssues = a.quality.issues.filter(function (x) { return String(x).indexOf('未核实引用 ') !== 0; });
+        if (nonCiteIssues.length) h += '<div class="adv-sub">质量检查（非引用类）：' + nonCiteIssues.map(esc).join('；') + '</div>';
+      }
+      if (s.adviceHistory && s.adviceHistory.length) {
+        h += '<details class="adv-card-det"><summary>历史研判（' + s.adviceHistory.length + '）</summary><div class="adv-det-body">' + advList(s.adviceHistory, function (x) { return esc(String(x.at || '').replace('T', ' ').slice(0, 19)) + ' <span class="chip">' + esc(x.status || '') + '</span> ' + esc(String(x.verdict || '').slice(0, 140)); }) + '</div></details>';
+      }
+      if (s.runs && s.runs.length) {
+        var failedRuns = s.runs.filter(function (r) { return r && r.status === 'failed'; }).length;
+        h += '<details class="adv-card-det"' + (failedRuns ? ' open' : '') + '><summary>运行记录（最近 ' + Math.min(6, s.runs.length) + ' 条' + (failedRuns ? '，<span class="bad-t">' + failedRuns + ' 次失败</span>' : '') + '）</summary><div class="adv-det-body">' + advList(s.runs.slice(0, 6), function (r) { return esc(String(r.startedAt || '').replace('T', ' ').slice(0, 19)) + ' · ' + esc(r.kind || '') + ' · ' + esc(r.status || '') + (r.mode ? ' · ' + esc(r.mode) : '') + (r.durationMs ? ' · ' + Math.round(r.durationMs / 1000) + ' s' : '') + (r.error ? ' · <span class="bad-t">' + esc(String(r.error)) + '</span>' : ''); }) + '</div></details>';
+      }
+      var figs = s.figures || {};
+      var figKeys = Object.keys(figs);
+      h += '<div id="adv-sec-figs">';
+      if (figKeys.length) {
+        var figNames = { variables: '关键变量区间图', residuals: '残差历史', monitors: '监测量历史', gci: '网格无关性（GCI）', credibility: '可信度矩阵' };
+        h += '<div class="bf-h">态势图（' + figKeys.length + '）</div>';
+        figKeys.forEach(function (k) {
+          h += '<div class="adv-fig" data-fig="' + esc(k) + '"><div class="adv-fig-h"><b>' + esc(figNames[k] || k) + '</b><span class="spacer"></span><button class="btn" type="button" data-adv-svg="' + esc(k) + '">导出 SVG</button></div>' + sanitizeSvg(figs[k]) + '</div>';
+        });
+      }
+      h += '</div>';
+
+      // 吸底追问输入栏（独立容器，重绘恢复草稿与焦点）
+      h += '<div class="adv-askbar"><div class="adv-ask"><input id="adv-q" placeholder="继续追问（带最近几轮上下文）… ≤1000 字" autocomplete="off" value="' + esc(draft) + '"><button class="btn primary" type="button" data-adv-ask="' + esc(a.id) + '"' + ((s.busy && s.busy.kind === 'followup') ? ' disabled' : '') + '>发送</button></div></div>';
+    } else if (s.task) {
+      h += '<div class="adv-hero"><div class="bf-h">已有任务卡（尚未生成研判）</div><div class="sline">' + esc(s.task.goal || '') + '</div></div>';
     }
-    if (s.adviceHistory && s.adviceHistory.length) {
-      h += '<div class="bf-h">历史研判</div>' + advList(s.adviceHistory, function (x) { return esc(String(x.at || '').replace('T', ' ').slice(0, 19)) + ' <span class="chip">' + esc(x.status || '') + '</span> ' + esc(String(x.verdict || '').slice(0, 140)); });
-    }
-    if (s.runs && s.runs.length) {
-      h += '<div class="bf-h">运行记录</div>' + advList(s.runs.slice(0, 6), function (r) { return esc(String(r.startedAt || '').replace('T', ' ').slice(0, 19)) + ' · ' + esc(r.kind || '') + ' · ' + esc(r.status || '') + (r.mode ? ' · ' + esc(r.mode) : '') + (r.durationMs ? ' · ' + Math.round(r.durationMs / 1000) + ' s' : '') + (r.error ? ' · <span class="adv-stale">' + esc(String(r.error).slice(0, 120)) + '</span>' : ''); });
-    }
-    var figs = s.figures || {};
-    var figKeys = Object.keys(figs);
-    if (figKeys.length) {
-      var figNames = { variables: '关键变量区间图', residuals: '残差历史', monitors: '监测量历史', gci: '网格无关性（GCI）', credibility: '可信度矩阵' };
-      h += '<div class="bf-h">态势图</div>';
-      figKeys.forEach(function (k) {
-        h += '<div class="adv-fig" data-fig="' + esc(k) + '"><div class="adv-fig-h"><b>' + esc(figNames[k] || k) + '</b><span class="spacer"></span><button class="btn" type="button" data-adv-svg="' + esc(k) + '">导出 SVG</button></div>' + figs[k] + '</div>';
-      });
-    }
+
     if (!h) h = '<div class="loading">暂无内容：先点「生成任务卡与变量」。</div>';
+
+    // DOM 更新：尽可能保留滚动位置、草稿、展开中的 details 状态
+    var openDetIdx = [];
+    if (wasOpen) {
+      Array.prototype.forEach.call(document.querySelectorAll('#adv-body details'), function (d, i) { if (d.open) openDetIdx.push(i); });
+    }
     $('#adv-body').innerHTML = h;
+    var newDets = document.querySelectorAll('#adv-body details');
+    if (wasOpen && openDetIdx.length) Array.prototype.forEach.call(newDets, function (d, i) { if (openDetIdx.indexOf(i) >= 0) d.open = true; });
     $('#adv-modal').hidden = false;
     syncModalOpen();
+
+    var newQ = $('#adv-q');
+    if (newQ) {
+      newQ.addEventListener('input', function () { ADV_DRAFT[kase] = newQ.value; });
+      newQ.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); var askB = $('#adv-body [data-adv-ask]'); if (askB && !askB.disabled) askB.click(); }
+      });
+    }
+    var mBox = $('#adv-modal .modal-box');
+    if (mBox) mBox.scrollTop = opts.top ? 0 : oldSc;
+    if (wasOpen && newQ && document.activeElement && (document.activeElement === newQ || opts.refocus)) { try { newQ.focus(); newQ.setSelectionRange(newQ.value.length, newQ.value.length); } catch (e) {} }
+
+    // 锚点点击：在弹层内部滚动，不跳页面 hash
+    Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-anchor]'), function (aEl) {
+      aEl.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        var id = aEl.getAttribute('data-adv-anchor');
+        var target = document.getElementById(id);
+        var sc = $('#adv-modal .modal-box');
+        if (target && sc) { sc.scrollTop = target.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 50; }
+      });
+    });
+
     Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-fb]'), function (b) {
       b.addEventListener('click', function () {
-        var verdict = b.getAttribute('data-adv-fb'), id = b.getAttribute('data-adv-id');
-        post('advisor/feedback', { case: CURRENT, adviceId: id, verdict: verdict, note: '' }).then(function () {
-          toast('已记录：' + verdict, 'ok');
-          api('advisor/state?case=' + encodeURIComponent(CURRENT)).then(function (j) { ADVISOR[CURRENT] = j; renderAdvisorBlock(); openAdvDetail(); }).catch(function () {});
-        }).catch(function (e) { toast('记录失败：' + e.message, 'bad'); });
+        if (b.disabled) return;
+        var verdict = b.getAttribute('data-adv-fb'), id = b.getAttribute('data-adv-id'), rid = b.getAttribute('data-adv-recid') || '';
+        b.disabled = true; b.textContent = '提交中…';
+        var body = { case: kase, adviceId: id, verdict: verdict, note: '' };
+        if (rid) body.recommendationId = rid;
+        post('advisor/feedback', body).then(function (j) {
+          if (j && j.ok === false) throw new Error(j.error || '反馈被拒绝');
+          toast(verdict === 'accepted' ? '已采纳 · 待对账' : '已否决', 'ok');
+          api('advisor/state?case=' + encodeURIComponent(kase)).then(function (st) { ADVISOR[kase] = st; renderAdvisorBlock(); openAdvDetail(); }).catch(function () {});
+        }).catch(function (e) { b.disabled = false; b.textContent = verdict === 'accepted' ? '✓ 采纳建议' : '否决'; toast('记录失败：' + e.message, 'bad'); });
       });
     });
     Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-sq]'), function (b) {
       b.addEventListener('click', function () {
-        var inp = $('#adv-q'); if (inp) inp.value = b.getAttribute('data-adv-sq');
-        var ask = $('#adv-body [data-adv-ask]'); if (ask && !ask.disabled) ask.click();
+        var qTxt = b.getAttribute('data-adv-sq') || '';
+        var inp = $('#adv-q');
+        if (inp) { inp.value = qTxt; ADV_DRAFT[kase] = qTxt; try { inp.focus(); inp.setSelectionRange(qTxt.length, qTxt.length); } catch (e) {} }
+        var sc = $('#adv-modal .modal-box');
+        var askBar = document.querySelector('.adv-askbar');
+        if (sc && askBar) sc.scrollTop = askBar.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - sc.clientHeight + 90;
+      });
+    });
+    Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-retry-q]'), function (b) {
+      b.addEventListener('click', function () {
+        var qTxt = b.getAttribute('data-adv-retry-q') || '';
+        var inp = $('#adv-q'); if (inp) { inp.value = qTxt; ADV_DRAFT[kase] = qTxt; try { inp.focus(); } catch (e) {} }
       });
     });
     Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-apply]'), function (b) {
       b.addEventListener('click', function () {
-        post('advisor/apply', { case: CURRENT, adviceId: b.getAttribute('data-adv-id'), part: 'all' }).then(function () {
+        if (b.disabled) return;
+        b.disabled = true; b.textContent = '应用中…';
+        post('advisor/apply', { case: kase, adviceId: b.getAttribute('data-adv-id'), part: 'all' }).then(function () {
           toast('已应用 AI 修订', 'ok');
-          api('advisor/state?case=' + encodeURIComponent(CURRENT)).then(function (j) { ADVISOR[CURRENT] = j; renderAdvisorBlock(); openAdvDetail(); }).catch(function () {});
-        }).catch(function (e) { toast('应用失败：' + e.message, 'bad'); });
+          api('advisor/state?case=' + encodeURIComponent(kase)).then(function (st) { ADVISOR[kase] = st; renderAdvisorBlock(); openAdvDetail(); }).catch(function () {});
+        }).catch(function (e) { b.disabled = false; b.textContent = '应用 AI 修订'; toast('应用失败：' + e.message, 'bad'); });
       });
     });
     Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-redteam]'), function (b) {
       b.addEventListener('click', function () {
-        post('advisor/redteam', { case: CURRENT, adviceId: b.getAttribute('data-adv-redteam') }).then(function () {
-          toast('已启动红队复核（约 1–2 分钟）', 'ok'); b.disabled = true; advPollModal();
-        }).catch(function (e) { toast('启动失败：' + e.message, 'bad'); });
+        if (b.disabled) return;
+        b.disabled = true; b.textContent = '红队复核中…';
+        post('advisor/redteam', { case: kase, adviceId: b.getAttribute('data-adv-redteam') }).then(function () {
+          toast('已启动红队复核（约 1–2 分钟）', 'ok'); advPollModal();
+        }).catch(function (e) { b.disabled = false; b.textContent = '红队复核'; toast('启动失败：' + e.message, 'bad'); });
       });
     });
     Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-ask]'), function (b) {
       b.addEventListener('click', function () {
         var q = $('#adv-q') ? $('#adv-q').value.trim() : '';
         if (!q) { toast('请输入追问内容', 'bad'); return; }
-        post('advisor/ask', { case: CURRENT, adviceId: b.getAttribute('data-adv-ask'), question: q }).then(function () {
-          toast('已发送追问（约 30–90 秒）', 'ok'); b.disabled = true; advPollModal();
-        }).catch(function (e) { toast('发送失败：' + e.message, 'bad'); });
+        b.disabled = true;
+        post('advisor/ask', { case: kase, adviceId: b.getAttribute('data-adv-ask'), question: q }).then(function (j) {
+          ADV_FU_TRACK[kase] = { runId: j.runId || '', q: q, at: new Date().toISOString() };
+          ADV_DRAFT[kase] = '';
+          var inpNow = $('#adv-q'); if (inpNow) inpNow.value = '';
+          toast('已发送追问（约 30–90 秒）', 'ok');
+          openAdvDetail();
+          advPollModal();
+        }).catch(function (e) { b.disabled = false; toast('发送失败：' + e.message, 'bad'); });
       });
     });
     Array.prototype.forEach.call($('#adv-body').querySelectorAll('[data-adv-svg]'), function (b) {
       b.addEventListener('click', function () {
-        var fig = b.getAttribute('data-adv-svg');
-        var host = b.closest ? b.closest('.adv-fig') : null;
-        var svg = host ? host.querySelector('svg') : null;
+        var k = b.getAttribute('data-adv-svg'), svg = (s.figures || {})[k];
         if (!svg) return;
-        var xml = '<?xml version="1.0" encoding="UTF-8"?>' + svg.outerHTML;
-        var blob = new Blob([xml], { type: 'image/svg+xml' });
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = url; a.download = (CURRENT || 'figure') + '-' + fig + '.svg'; a.click();
+        var xml = '<?xml version="1.0" encoding="UTF-8"?>' + sanitizeSvg(svg);
+        var blob = new Blob([xml], { type: 'image/svg+xml' }), url = URL.createObjectURL(blob), aEl = document.createElement('a');
+        aEl.href = url; aEl.download = (kase || 'adv') + '-' + k + '.svg'; aEl.click();
         setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       });
     });
   }
+
   function advMarkdown(s) {
     var a = s && s.advice; if (!a) return '';
     var L = [];
@@ -1131,15 +1342,17 @@
       ifr.onload = function () { try { ifr.contentWindow.focus(); ifr.contentWindow.print(); } catch (e) { toast('打印失败：' + e.message, 'bad'); } setTimeout(function () { try { ifr.remove(); } catch (e) {} }, 60000); };
     } catch (e) { toast('打印失败：' + e.message, 'bad'); }
   }
-  function closeAdv() { var m = $('#adv-modal'); if (m) m.hidden = true; syncModalOpen(); }
+  function closeAdv() { if (ADV_MODAL_POLL_T) { clearTimeout(ADV_MODAL_POLL_T); ADV_MODAL_POLL_T = null; } var m = $('#adv-modal'); if (m) m.hidden = true; syncModalOpen(); if (ADV_MODAL_PREV_FOCUS && typeof ADV_MODAL_PREV_FOCUS.focus === 'function') { try { ADV_MODAL_PREV_FOCUS.focus() } catch (e) {} } ADV_MODAL_PREV_FOCUS = null; }
   var ADV_MAP_SUFFIX = '-mindmap.svg', ADV_MAP_KIND = 'mindmap', ADV_ROADMAP_BUSY = false;
   function openAdvMindmap() {
     ADV_MAP_SUFFIX = '-mindmap.svg'; ADV_MAP_KIND = 'mindmap';
     var rb = $('#adv-map-refresh'); if (rb) rb.hidden = true;
+    var tb0 = $('#adv-map-theme'); if (tb0) tb0.hidden = true;
+    $('#adv-map-modal').classList.remove('adv-map-dark-modal');
     var s = ADVISOR[CURRENT];
     if (!s || !s.mindmap) { toast('暂无思维导图（先生成任务卡或研判）', 'bad'); return; }
     $('#adv-map-title').textContent = 'AI 参谋 · 思维导图 · ' + CURRENT;
-    $('#adv-map-body').innerHTML = '<div class="adv-map-wrap">' + s.mindmap + '</div>';
+    $('#adv-map-body').innerHTML = '<div class="adv-map-wrap">' + sanitizeSvg(s.mindmap) + '</div>';
     $('#adv-map-modal').hidden = false;
     syncModalOpen();
   }
@@ -1168,13 +1381,12 @@
       ADVISOR[kase][th === 'dark' ? 'roadmapDark' : 'roadmap'] = { ok: true, at: j.at, filled: j.filled, total: j.total, overflow: j.overflow, files: j.files, cached: !!j.cached };
       ADVISOR[kase].roadmapSvg = j.svg;
       if (CURRENT === kase) renderAdvisorBlock();
-      $('#adv-map-title').textContent = 'AI 参谋 · 研究路线图 · ' + kase;
-      var meta = '填字 ' + (j.filled || 0) + '/' + (j.total || 0) + (j.overflow ? ' · 溢出 ' + j.overflow : '') + ' · 生成于 ' + String(j.at || '').replace('T', ' ').slice(0, 19) + (j.cached ? ' · 缓存命中' : (force ? ' · 已重出（忽略缓存）' : '')) + ' · 可在填字器里细改后重渲染';
-      $('#adv-map-body').innerHTML = '<div class="adv-map-wrap">' + j.svg + '</div><div class="sline sm" style="margin-top:6px">' + esc(meta) + '</div>';
+      var meta = '主题：' + (th === 'dark' ? '深色' : '浅色') + ' · 填字 ' + (j.filled || 0) + '/' + (j.total || 0) + (j.overflow ? ' · 溢出 ' + j.overflow : '') + ' · 生成于 ' + String(j.at || '').replace('T', ' ').slice(0, 19) + (j.cached ? ' · 缓存命中' : (force ? ' · 已重出（忽略缓存）' : ''));
+      $('#adv-map-modal').classList.toggle('adv-map-dark-modal', th === 'dark');
+      renderRoadmapSvgSafe(j.svg, 'AI 参谋 · 研究路线图 · ' + kase, meta);
+      var rb0 = $('#adv-map-refresh'); if (rb0) rb0.hidden = false;
+      var tb = $('#adv-map-theme'); if (tb) { tb.hidden = false; tb.textContent = th === 'dark' ? '切浅色图' : '切深色图'; }
       ADV_MAP_SUFFIX = '-roadmap.svg'; ADV_MAP_KIND = 'roadmap';
-      var rb = $('#adv-map-refresh'); if (rb) rb.hidden = false;
-      $('#adv-map-modal').hidden = false;
-      syncModalOpen();
       toast('研究路线图已生成（填字 ' + (j.filled || 0) + '/' + (j.total || 0) + '）', 'ok');
     }).catch(function (e) { toast('路线图生成失败：' + e.message, 'bad'); })
       .then(function () { ADV_ROADMAP_BUSY = false; });
@@ -1244,17 +1456,32 @@
     box.innerHTML = '<div class="aig-box">' + h + '</div>';
     var rb = $('#aig-run'); if (rb) rb.addEventListener('click', runAdvisorGlobal);
   }
+  var ADV_MODAL_POLL_T = null;
   function advPollModal() {
     var kase = CURRENT, t0 = Date.now();
+    if (ADV_MODAL_POLL_T) { clearTimeout(ADV_MODAL_POLL_T); ADV_MODAL_POLL_T = null; }
     function tick() {
+      ADV_MODAL_POLL_T = null;
+      if (CURRENT !== kase) return; // 已切换算例则停止旧轮询
       api('advisor/state?case=' + encodeURIComponent(kase)).then(function (j) {
         ADVISOR[kase] = j;
         if (CURRENT === kase) renderAdvisorBlock();
-        if (j && j.busy && Date.now() - t0 < 320000) { setTimeout(tick, 2500); return; }
+        var trk = ADV_FU_TRACK[kase];
+        if (j && j.busy && Date.now() - t0 < 320000) {
+          // busy 中若用户正在输入，不重建 DOM（只提示状态）；若输入框为空或焦点不在输入框则轻量刷新以更新思考中提示
+          var qNow = $('#adv-q');
+          if ($('#adv-modal') && !$('#adv-modal').hidden && !(qNow && document.activeElement === qNow)) openAdvDetail();
+          ADV_MODAL_POLL_T = setTimeout(tick, 2500); return;
+        }
         if (CURRENT === kase && $('#adv-modal') && !$('#adv-modal').hidden) openAdvDetail();
-      }).catch(function () { if (Date.now() - t0 < 320000) setTimeout(tick, 3000); });
+        if (trk) {
+          var foundRun = trk.runId ? (j.runs || []).find(function (r) { return r && r.id === trk.runId; }) : null;
+          if (foundRun && foundRun.status === 'done') { ADV_FU_TRACK[kase] = null; toast('追问已回答', 'ok'); }
+          else if (foundRun && foundRun.status === 'failed') { toast('追问失败：' + String(foundRun.error || '').slice(0, 80), 'bad'); }
+        }
+      }).catch(function () { if (CURRENT === kase && Date.now() - t0 < 320000) ADV_MODAL_POLL_T = setTimeout(tick, 3000); });
     }
-    setTimeout(tick, 2000);
+    ADV_MODAL_POLL_T = setTimeout(tick, 2000);
   }
 
 
@@ -1609,6 +1836,7 @@
   var advPrintBtn = $('#adv-print'); if (advPrintBtn) advPrintBtn.addEventListener('click', advPrintReport);
   var advRoadmapBtn = $('#adv-roadmap-btn'); if (advRoadmapBtn) advRoadmapBtn.addEventListener('click', function () { openAdvRoadmap(false); });
   var advMapRefreshBtn = $('#adv-map-refresh'); if (advMapRefreshBtn) advMapRefreshBtn.addEventListener('click', function () { if (ADV_MAP_KIND === 'roadmap') openAdvRoadmap(true, ADV_ROADMAP_THEME || 'light'); });
+  var advMapThemeBtn = $('#adv-map-theme'); if (advMapThemeBtn) advMapThemeBtn.addEventListener('click', function () { if (ADV_MAP_KIND === 'roadmap') openAdvRoadmap(false, (ADV_ROADMAP_THEME === 'dark') ? 'light' : 'dark'); });
   var advMapSvgBtn = $('#adv-map-svg'); if (advMapSvgBtn) advMapSvgBtn.addEventListener('click', advMapExport);
   var advModalEl = $('#adv-modal'); if (advModalEl) advModalEl.addEventListener('click', function (ev) { if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-close-adv') === '1') closeAdv(); });
   var advMapClose = $('#adv-map-close'); if (advMapClose) advMapClose.addEventListener('click', closeAdvMindmap);
