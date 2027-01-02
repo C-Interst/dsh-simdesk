@@ -74,6 +74,18 @@ node standalone.mjs 8765 --root examples/demo-workspace
 
 ## 安装
 
+> 收录声明：本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
+安装命令（DSH CLI，已发布 npm 包 `dsh-simdesk`）：
+
+```bash
+# Web profile（浏览器访问的 DSH）
+dsh plugin --profile web add dsh-simdesk@0.5.1
+
+# 桌面版（桌面应用使用 desktop profile）
+dsh plugin --profile desktop add dsh-simdesk@0.5.1
+```
+
 三种方式任选其一。装完都要**重启 DSH**（或等 HMR 重新组合；改 profile 配置后重启最稳）。加载成功的标志：侧栏出现「仿真总台」。
 
 ### 1) npm 包（已发布到 npm 时）
