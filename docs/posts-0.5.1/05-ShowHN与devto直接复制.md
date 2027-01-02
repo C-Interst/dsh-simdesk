@@ -16,7 +16,7 @@ SIM-DESK is a read-only reviewer plugin for DeepSeek Harness. It reads the case 
 
 Two lessons from shipping 0.5.0 and immediately auditing it: (1) my regex-based citation parser was trivially bypassed by Chinese comments after line numbers and by .md.bak suffixes, all caught only after adversarial review, and (2) the SVG roadmap renderer failed to strip double quotes from ids, which was an XSS vector until we added server-side quoting plus DOM-level SVG sanitization.
 
-Repo and release: https://github.com/C-Interst/dsh-simdesk (v0.5.1 is on the GitHub releases page; npm dsh-simdesk is currently 0.4.1 until npm 2FA publish completes). It ships a demo workspace you can inspect locally with `node standalone.mjs` without a solver. Happy to discuss how citation checks work or where they fall short.
+Repo and release: https://github.com/C-Interst/dsh-simdesk (v0.5.1 is on the GitHub releases page; it is also on npm as dsh-simdesk@0.5.1). It ships a demo workspace you can inspect locally with `node standalone.mjs` without a solver. Happy to discuss how citation checks work or where they fall short.
 ```
 
 **HN 注意事项**：账号注册不满一天发 Show HN 可能会被过滤器拦（shadowflag，别人看不到）。如果你 HN 号是新号，先去回两三个帖子正常聊两句攒点 karma 再发。
@@ -29,7 +29,7 @@ Repo and release: https://github.com/C-Interst/dsh-simdesk (v0.5.1 is on the Git
 - **Tags（最多 4 个）**：`cfd`, `opensource`, `ai`, `softwareengineering`
 - **正文**（dev.to 支持直接粘 Markdown 和 GitHub 图片链接，以下是干净正文）：
 
-Repo: https://github.com/C-Interst/dsh-simdesk (MIT) · npm: `dsh-simdesk` · Release v0.5.1 on GitHub
+Repo: https://github.com/C-Interst/dsh-simdesk (MIT) · npm: `dsh-simdesk` (v0.5.1 is on npm now)
 
 I do a lot of CFD paper reproductions with Fluent and COMSOL. The annoying part isn't getting a solver to run 3000 steps. It's what happens two weeks later, when you're writing up the results and half-remembering why the gate script said `13 checks, 0 FAIL` and the dashboard showed 62.5% completion. Often, when I went back and read my own delivery notes carefully, a few sentences in my report were oversold. A gate I had manually decided to close read a lot like a gate that had passed. A parameter fit looked like a prediction.
 
@@ -124,8 +124,8 @@ Older charts, mind map and roadmap views are unchanged and still accessible from
 
 GitHub (MIT, Windows, Node ≥ 22, DSH ≥ 0.2.2-rc.5): https://github.com/C-Interst/dsh-simdesk
 
-- npm package: `dsh-simdesk` (https://www.npmjs.com/package/dsh-simdesk). Note: at the time of writing, `latest` on npm is still 0.4.1; 0.5.0 and 0.5.1 are on the GitHub Release page.
-- To run 0.5.1 today: download `dsh-simdesk-0.5.1.tgz` from the v0.5.1 release (https://github.com/C-Interst/dsh-simdesk/releases/tag/v0.5.1), and install it into your DSH profile via its local path (register it in the profile's `package.json` bundles and point `root` in `cordis.patch.yml` at your simulation workspace). Once 0.5.1 lands on npm, `dsh plugin add dsh-simdesk` will install it directly.
+- npm package: `dsh-simdesk` (https://www.npmjs.com/package/dsh-simdesk), `latest` is 0.5.1.
+- Install: `dsh plugin add dsh-simdesk@0.5.1` (pin `@0.5.1` for the first 24 hours after release; after 24 hours plain `dsh plugin add dsh-simdesk` works). Then set `root` for `dsh-simdesk` in your profile's `cordis.patch.yml` to your simulation workspace and restart DSH.
 - No simulation workspace handy? The repo includes `examples/demo-workspace`. Extract the repo and run `node standalone.mjs 8765 --root examples/demo-workspace`, then open `http://127.0.0.1:8765` to poke around the dashboard UI. (Live AI reviews need the DSH model runtime.)
 
 Already listed in `awesome-dsh-plugin` (PR #27650 merged) and indexed by `dsh-market`. MIT licensed. Issues, edge cases and pull requests are welcome, especially from people reproducing CFD or chemical vapor deposition papers.

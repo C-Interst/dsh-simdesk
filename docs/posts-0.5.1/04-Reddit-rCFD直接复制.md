@@ -41,7 +41,7 @@ Here the COMSOL baseline and Fluent second implementation agree well on the flui
 1. On high-temperature CVD with large gas expansion: for those of you doing wire/filament CVD, how do you normally handle the Incompressible vs. weakly-compressible formulation choice so you don't silently lose 70% of your mass flux while keeping a clean velocity field? (We eventually traced a 57× deposition discrepancy to this exact mass-ratio mismatch plus `Incompressible` density treatment.)
 2. Do you use automated citation/line-reference checks on LLM-generated verification summaries? We started checking `[file:line]` mechanically and caught the model citing bare filenames without paths, plus ~8/36 references pointing to files that aren't in the case's root folder.
 
-Tool details if anyone wants to poke at it: SIM-DESK, an open-source (MIT) plugin for DeepSeek Harness (Windows, Node ≥ 22), repo https://github.com/C-Interst/dsh-simdesk (v0.5.1 release is on GitHub; npm `dsh-simdesk` is currently at 0.4.1 while npm 2FA publishing is pending). It ships a `demo-workspace` you can run locally with `node standalone.mjs` without connecting any real solver. AI reviews take ~1–4 min per run and are strictly read-only.
+Tool details if anyone wants to poke at it: SIM-DESK, an open-source (MIT) plugin for DeepSeek Harness (Windows, Node ≥ 22), repo https://github.com/C-Interst/dsh-simdesk (MIT, npm package `dsh-simdesk`, `dsh plugin add dsh-simdesk@0.5.1`). It ships a `demo-workspace` you can run locally with `node standalone.mjs` without connecting any real solver. AI reviews take ~1–4 min per run and are strictly read-only.
 
 **建议上传的 2 张图**（在 Reddit 编辑器里插在对应小节后面）：
 1. 线 A 的关键变量区间图（直观显示 0.0505 对 1.939 的对比）：`docs/advisor-charts.jpg`

@@ -1,6 +1,6 @@
 # I Let an AI Reviewer Pick Apart Two "Finished" CFD Reproductions. Then I Let Two Other AIs Review the Tool Itself.
 
-Repo: https://github.com/C-Interst/dsh-simdesk (MIT) · npm: `dsh-simdesk` · Release v0.5.1 on GitHub
+Repo: https://github.com/C-Interst/dsh-simdesk (MIT) · npm: `dsh-simdesk` (v0.5.1 is on npm now)
 
 I do a lot of CFD paper reproductions with Fluent and COMSOL. The annoying part isn't getting a solver to run 3000 steps. It's what happens two weeks later, when you're writing up the results and half-remembering why the gate script said `13 checks, 0 FAIL` and the dashboard showed 62.5% completion. Often, when I went back and read my own delivery notes carefully, a few sentences in my report were oversold. A gate I had manually decided to close read a lot like a gate that had passed. A parameter fit looked like a prediction.
 
@@ -95,8 +95,8 @@ Older charts, mind map and roadmap views are unchanged and still accessible from
 
 GitHub (MIT, Windows, Node ≥ 22, DSH ≥ 0.2.2-rc.5): https://github.com/C-Interst/dsh-simdesk
 
-- npm package: `dsh-simdesk` (https://www.npmjs.com/package/dsh-simdesk). Note: at the time of writing, `latest` on npm is still 0.4.1; 0.5.0 and 0.5.1 are on the GitHub Release page.
-- To run 0.5.1 today: download `dsh-simdesk-0.5.1.tgz` from the v0.5.1 release (https://github.com/C-Interst/dsh-simdesk/releases/tag/v0.5.1), and install it into your DSH profile via its local path (register it in the profile's `package.json` bundles and point `root` in `cordis.patch.yml` at your simulation workspace). Once 0.5.1 lands on npm, `dsh plugin add dsh-simdesk` will install it directly.
+- npm package: `dsh-simdesk` (https://www.npmjs.com/package/dsh-simdesk), `latest` is 0.5.1.
+- Install: `dsh plugin add dsh-simdesk@0.5.1` (pin `@0.5.1` for the first 24 hours after release; after 24 hours plain `dsh plugin add dsh-simdesk` works). Then set `root` for `dsh-simdesk` in your profile's `cordis.patch.yml` to your simulation workspace and restart DSH.
 - No simulation workspace handy? The repo includes `examples/demo-workspace`. Extract the repo and run `node standalone.mjs 8765 --root examples/demo-workspace`, then open `http://127.0.0.1:8765` to poke around the dashboard UI. (Live AI reviews need the DSH model runtime.)
 
 Already listed in `awesome-dsh-plugin` (PR #27650 merged) and indexed by `dsh-market`. MIT licensed. Issues, edge cases and pull requests are welcome, especially from people reproducing CFD or chemical vapor deposition papers.
