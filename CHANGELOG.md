@@ -2,6 +2,22 @@
 
 本文件记录 dsh-simdesk 的版本变更。版本号遵循语义化版本（SemVer）。
 
+## 0.5.0 — 2027-01-02
+
+主题「可信 · 可对话 · 可闭环」：AI 研判的引用可确定性核验、自动研判只在有意义变化时触发并可由页面开关、追问带上下文、采纳有对账。向后兼容：仅新增字段与文件，不改动既有数据结构语义；`promptVersion` 升级为 `advisor-v3`（旧 advice 无需迁移）。
+
+### 新增
+- **F1 引用真实性校验**（`advisor-verify.js`，纯函数 `verifyAdviceCitations(advice, opts)`）：确定性检查 `文件:行`（支持区间、逗号多行、中文/空格路径、`root` 与 `root/<case>` 两种查找、`[...]` 包裹、分号分隔多来源逐段核验）；手册/讲义/知识库标 `external`，`board:`/`trn:`/`mcp:`/`simdesk_` 等运行时来源标 `source`，本地找不到文件、行号越界/为 0/负数、文件过大/不可读、无法识别格式标 `unverified`。`state(kase)` 现算返回 `citationCheck`（fail-soft），弹层顶部显示「引用 N 处 · 已核 M · 未核 u · 外部 k」，发现/建议/总引用的每条引用旁显示 ✓ / ✗ / 外 徽标（悬停看原因）；有未核引用时在 `quality.issues` 追加提示（不改原 `quality.ok` 语义）。只证明「文件在且行号不越界」，不代替红队做语义审查。
+- **F2 多轮追问**：`buildAskPrompt` 带最近 3 轮 `history`（每条 q/a ≤400 字）并要求承接上文、引用时标明「第几轮」；`advice.followups[]` 增 `turn`；弹层改为「第 N 轮 问 → 答」时间线。
+- **F3 自动触发降噪 + 页面开关**：新增 `meaningfulChange`（`advisor-monitor.js`），自动研判只在「从未研判过、变量状态恶化/恢复（bad/warn↔ok）、threshold/missing/recovered 事件、board `gate.fail` 数值变化、`stage` 变化、新 `runTag`」触发；纯 `ok→ok` 数值或步数推进、`updatedAt` 变化不再触发。保留每线 ≥10 分钟去抖与每小时 ≤6 次上限；基线快照记录在 `state.json._auto.base`。新增 `advisor/auto.json`（`{enabled}`，默认 true）与 `POST /api/simdesk/advisor/auto {enabled}`（需 `x-dsh-simdesk: 1`），AI 参谋块内新增「自动研判：开/关」开关与上次自动研判时间；`SIMDESK_ADVISOR_AUTO=0` 仍为环境变量硬关。
+- **F4 采纳闭环对账**：采纳时记录指纹基线（`feedback.fingerprint`），`state(kase)` 增 `acceptedPending`（建议 action/acceptance/采纳时间/stale）与 `stats`（含 `acceptedStale`、`acceptRate`）；下次 `analyze` prompt 带「上次采纳建议 + acceptance 判据」并要求输出 `reconcileNotes`（弹层显示「上次采纳 → 本次评估」）。
+- **F5 GCI / 网格无关性图（有数据才画）**：可选文件 `<root>/<case>/gci.json`（`{grids:[{h, N?, phi}], p?, quantity?, hLabel?, yLabel?}`），仅 ≥3 套有效网格时由 `advisor-gci.js`（数值二分求解非等比阶数 p、Richardson 外推、Fs=1.25 GCI fine/coarse）计算并经 `svgGci` 出图到 `figures.gci`；无数据不出图。
+- 研究路线图新增「路线图·深色」快捷按钮（调用 `POST /advisor/roadmap {theme:'dark'}`）。
+
+### 测试
+- 新增 `selftest/advisor-verify-test.mjs`（30 PASS，含真实 advice 抽样）、`selftest/advisor-050-routes-test.mjs`（8 PASS）、`selftest/advisor-gci-test.mjs`（8 PASS）；`selftest/advisor-test.mjs` 扩充至 121 PASS（含 state.citationCheck、多轮追问 history/turn、meaningfulChange 与自动开关、acceptedPending/stats/对账 prompt 断言）。
+- 发布包新增 `advisor-verify.js`、`advisor-gci.js`（`package.json files`、`build_simdesk_release.mjs`、CI 语法/导入列表同步）。
+
 ## 0.4.1 — 2027-01-02
 
 - README：首屏重写（一句话定位 + 研判报告主图 + demo GIF + 四图表格 + 30 秒上手 + 英文摘要），新增中文案例帖 `docs/case-study-20261228.md` 与英文版 `docs/case-study-20261228-en.md`、CI / npm / awesome-dsh-plugin / dsh-plugin 徽章。

@@ -289,6 +289,12 @@ export function makeHandler(core, opts = {}) {
           const r = adv.feedback(kase, String(body.adviceId || ''), String(body.verdict || ''), String(body.note || ''), String(body.recommendationId || ''))
           return json(res, r.ok ? 200 : 400, r)
         }
+        if (p === '/api/simdesk/advisor/auto') {
+          const adv = core.advisor
+          if (!adv || typeof adv.setAutoEnabled !== 'function') return json(res, 200, { ok: false, error: 'advisor 未启用' })
+          if (typeof body.enabled !== 'boolean') return json(res, 400, { ok: false, error: 'enabled 必须是 boolean' })
+          return json(res, 200, adv.setAutoEnabled(body.enabled))
+        }
         if (p === '/api/simdesk/advisor/global') {
           const adv = core.advisor
           if (!adv || !adv.runGlobal) return json(res, 200, { ok: false, error: 'advisor 未启用' })

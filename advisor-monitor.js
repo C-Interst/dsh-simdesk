@@ -189,3 +189,42 @@ export function chipsFromWatch(watch, max = 5) {
   })
   return vars.slice(0, max).map((v) => ({ id: v.id || v.name, name: v.name || v.id || '', value: v.value === undefined ? null : v.value, unit: v.unit || '', status: v.status || '', kind: v.kind || '' }))
 }
+
+// 有意义变化（F3 自动触发降噪）：只在阈值/状态恶化或恢复、gate.fail、stage、新 run 变化时触发；纯 ok→ok 数值/步数变化不触发。
+export function meaningfulChange(prevWatch, nextWatch, events = [], boardDelta = {}) {
+  const reasons = []
+  const prevVars = Array.isArray(prevWatch && prevWatch.variables) ? prevWatch.variables : []
+  const nextVars = Array.isArray(nextWatch && nextWatch.variables) ? nextWatch.variables : []
+  const prevMap = {}
+  for (const v of prevVars) if (v) prevMap[v.id || v.name || ''] = v
+  const baseStatus = (boardDelta && boardDelta.watchStatuses && typeof boardDelta.watchStatuses === 'object') ? boardDelta.watchStatuses : null
+  for (const nv of nextVars) {
+    if (!nv) continue
+    const id = nv.id || nv.name || ''
+    const pv = prevMap[id]
+    const fromS = baseStatus ? (baseStatus[id] || (pv && pv.status)) : (pv && pv.status)
+    const toS = nv.status
+    if (fromS && toS && fromS !== toS) {
+      const toBad = toS === 'bad' || toS === 'warn'
+      const recovered = (fromS === 'bad' || fromS === 'warn') && toS === 'ok'
+      if (toBad || recovered) reasons.push('var ' + id + ': ' + fromS + ' -> ' + toS + (recovered ? ' (recovered)' : ''))
+    }
+  }
+  for (const ev of (Array.isArray(events) ? events : [])) {
+    if (!ev || typeof ev !== 'object') continue
+    if (['threshold', 'missing', 'recovered'].includes(ev.type) && !(ev.from === 'ok' && ev.to === 'ok')) {
+      reasons.push('event ' + ev.type + (ev.varId ? ' ' + ev.varId : ''))
+    }
+  }
+  const d = boardDelta || {}
+  if (d.gateFailFrom !== undefined && d.gateFailTo !== undefined && Number(d.gateFailFrom) !== Number(d.gateFailTo)) {
+    reasons.push('gate.fail: ' + d.gateFailFrom + ' -> ' + d.gateFailTo)
+  }
+  if (d.stageFrom !== undefined && d.stageTo !== undefined && d.stageFrom !== '' && d.stageTo !== '' && String(d.stageFrom) !== String(d.stageTo)) {
+    reasons.push('stage: ' + d.stageFrom + ' -> ' + d.stageTo)
+  }
+  if (d.runTagFrom !== undefined && d.runTagTo !== undefined && d.runTagTo && String(d.runTagFrom) !== String(d.runTagTo)) {
+    reasons.push('new run: ' + (d.runTagFrom || '') + ' -> ' + d.runTagTo)
+  }
+  return { meaningful: reasons.length > 0, reasons: [...new Set(reasons)].slice(0, 8) }
+}

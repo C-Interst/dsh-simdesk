@@ -406,6 +406,12 @@ body{background:var(--body-bg);background-attachment:fixed}
 .adv-ask{display:flex;gap:8px;margin-top:8px}
 .adv-ask input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 8px;font-size:12px}
 .adv-fu{border-left:3px solid var(--line);padding:5px 9px;margin:5px 0;background:var(--panel-2);border-radius:6px}
+.adv-fu-list{border-left:1px dashed var(--line);padding-left:6px;margin:4px 0}
+.cite-badge{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;margin-right:2px;border:1px solid var(--line)}
+.cite-badge.ok{color:var(--ok);border-color:var(--ok-line);background:var(--ok-bg)}
+.cite-badge.bad{color:var(--bad);border-color:var(--bad-line);background:var(--bad-bg)}
+.cite-badge.ext{color:var(--muted)}
+.cite-summary{font-weight:600}
 
 /* ================= 2026-12-22 思维导图弹层 ================= */
 .modal-box.wide{max-height:92vh}

@@ -27,13 +27,13 @@ jobs:
           python-version: "3.12"
       - name: Syntax check (node --check)
         run: |
-          for f in index.js client.js core.js routes.js advisor.js advisor-monitor.js adv-charts.js adv-mindmap.js suggest.js briefs.js local-data.js standalone.mjs; do
+          for f in index.js client.js core.js routes.js advisor.js advisor-monitor.js advisor-verify.js advisor-gci.js adv-charts.js adv-mindmap.js suggest.js briefs.js local-data.js standalone.mjs; do
             node --check "$f"
           done
           echo "syntax ok"
       - name: Module load (ESM imports, no DSH runtime needed)
         run: |
-          node --input-type=module -e "for (const m of ['./core.js','./routes.js','./advisor.js','./advisor-monitor.js','./adv-charts.js','./adv-mindmap.js','./suggest.js','./briefs.js','./local-data.js']) await import(m); console.log('imports ok')"
+          node --input-type=module -e "for (const m of ['./core.js','./routes.js','./advisor.js','./advisor-monitor.js','./advisor-verify.js','./advisor-gci.js','./adv-charts.js','./adv-mindmap.js','./suggest.js','./briefs.js','./local-data.js']) await import(m); console.log('imports ok')"
       - name: Python syntax (roadmap kit)
         run: python -m py_compile roadmap/roadmap_kit.py roadmap/roadmap_autofill.py
       - name: Resolve python path for SIMDESK_PY (absolute path; envCheck expects it on POSIX)

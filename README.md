@@ -22,10 +22,11 @@
 - **看板**：每条仿真线的阶段门禁、开工预检、完成度、求解器活动（Fluent 步数 / 残差 / 监测量，COMSOL，OpenFOAM）、决策台、作业队列、运行台账——一屏看完「哪条线卡在哪、下一步做什么」。
 - **AI 参谋**：不是又一个聊天框。它带着**任务卡 + 关键变量（代码实时监控 + 阈值判定）+ 状态指纹**去读你的工作区（case.json、gates.md、run.json、trn、笔记）和手册（MCP：Ansys 手册、COMSOL 工具），按 **L0–L5 检查表**（证据 → 设定合理性 → 迭代收敛 → 数值可信度 GCI → 物理合理性与验证 → 结论与行动）写研判；每条发现必须给「观察（数值+单位+来源）/ 判据 / 评估 / 置信度 / 引用」，每条建议给「动作 / 预期 / 验证判据 / 停止条件」。还会派第二个子代理做**红队复核**，并支持追问、全局研判、AI 修订待确认。
 - **科研图**：态势图（关键变量区间、残差/监测量曲线、可信度矩阵）、思维导图、研究路线图（1600×1000 申请书风格，确定性渲染，可导出 SVG / PNG）。
-- **报告**：导出 Markdown / Word（.docx）/ 打印 PDF；研判带 `[文件:行]`、`[手册, p.N]` 引用。
+- **报告**：导出 Markdown / Word（.docx）/ 打印 PDF；研判带 `[文件:行]`、`[手册, p.N]` 引用。**0.5.0 起引用逐条带确定性核验徽标**：✓ 文件存在且行号在范围内 / ✗ 文件不存在、行号越界或格式无法识别 / 外 外部手册、知识库或运行时数据源（本地不核，顶部统计「引用 N · 已核 M · 未核 u · 外部 k」；只核位置，语义审查仍靠红队）。
+- **0.5.0 可信 · 可对话 · 可闭环**：① 自动研判降噪——只在变量恶化/恢复（bad/warn↔ok）、门禁 `gate.fail` 或 `stage` 变化、新 `runTag` 或从未研判过时触发，纯 ok→ok 数值/步数推进不再打扰；块内「自动研判：开/关」按钮可关（落盘 `var/simdesk/advisor/auto.json`，`SIMDESK_ADVISOR_AUTO=0` 仍硬关）。② 多轮追问带最近 3 轮上下文（落盘 `turn`，按「第 N 轮」时间线展示）。③ 采纳闭环对账——采纳后记录指纹基线，弹层显示「已采纳 · 待对账」，下次研判自动带上该建议的 `acceptance` 判据并输出 `reconcileNotes`（`stats` 增 `acceptRate` / `acceptedStale`）。④ GCI 网格无关性图——算例目录放 `<case>/gci.json`（`{"grids":[{"h":4,"phi":...},{"h":2,"phi":...},{"h":1,"phi":...}],"quantity":"..."}`）且 ≥3 套网格时自动画 Richardson 外推 + GCI 图，没数据不出图；另加「路线图·深色」入口。
 - **真实案例**：看两条 CVD 复现线上 AI 实际写出了什么 → [中文案例帖](docs/case-study-20261228.md) ｜ [English case study](docs/case-study-20261228-en.md)。
 
-**30 秒上手（DSH 里）**：`dsh plugin add dsh-simdesk@0.4.0`（新版本发布 24 小时内需带版本号；之后可省略）→ 在 profile 的 `cordis.patch.yml` 里把 `root` 指向你的仿真工作区 → 重启 DSH → 侧栏「仿真总台」→ 选一条线 → 点「研判」。没有自己的项目？用自带 demo 工作区 30 秒看界面（见下）。
+**30 秒上手（DSH 里）**：`dsh plugin add dsh-simdesk@0.5.0`（新版本发布 24 小时内需带版本号；之后可省略）→ 在 profile 的 `cordis.patch.yml` 里把 `root` 指向你的仿真工作区 → 重启 DSH → 侧栏「仿真总台」→ 选一条线 → 点「研判」。没有自己的项目？用自带 demo 工作区 30 秒看界面（见下）。
 
 > **English summary** — SIM-DESK is a plugin for DSH (DeepSeek Harness): a simulation progress dashboard **and AI advisor** for CFD / COMSOL / Fluent / OpenFOAM workspaces. The panel shows stage gates, preflight, solver activity, decisions, job queue and run log. Its **AI advisor** runs as a DSH subagent: it builds a task card and a key-variable watch (thresholds, state fingerprint, auto-trigger), performs an **L0–L5 review** (evidence, setup, convergence, verification, validation, actions) reading your workspace files and manuals via MCP, cites `[file:line]` / `[manual, p.N]`, red-teams its own advice, answers follow-ups and renders charts, a mind map and a research roadmap. Read-only: it never launches or kills a solver unless you configure `launchers.json`. Windows-only; Node >= 22, DSH >= 0.2.2-rc.5. Set `root` in plugin config (or `SIMDESK_ROOT`) to your workspace. License: MIT.
 
@@ -179,7 +180,7 @@ tar -xzf dsh-simdesk-0.4.0.tgz     # 解压出 package/ 目录，即插件目录
 - **决策台**：待决策事项选项按钮 + 自定义；`POST /decisions` 写 `var/projects.json` 的 `decided`（改前备份 `projects.json.bak-<时间>`）并追加 `var/simdesk/decisions.jsonl`；路线「采纳 / 否决」记台账。
 - **决策详情 brief 弹层 + AI 生成**：静态 brief（`local-data.js` / `briefs.js`）优先；没有时 `POST /brief/generate` 用 DSH 默认模型（或外部 LLM）读证据包生成，缓存 `var/simdesk/briefs-ai.json`，标「由模型生成 · 未验证」。
 - **AI 路线**：`POST /api/simdesk/suggest` 生成 2–3 条路线（最多保留 5 条）并缓存 `var/simdesk/suggestions.json`；DSH 默认模型优先，不可用回退外部 LLM；`GET /suggest` 只读缓存、不触发 AI。
-- **AI 参谋（advisor）**：在 DSH 里起 in-process 子代理（`ctx.get('subagents').startActivation`，`delivery:'caller'`；不可用时回退单次 LLM）。三条线：① **任务卡**（goal / 完成判据 / 物理与机理 / 已知问题，任务无关：复现、进度、扫描、设计皆可）；② **关键变量表**（AI 识别，代码按 45 s tick 回填：solver / board / csv / runjson / mcp / manual 六类数据源 + 阈值 + 状态 + 事件 + 状态指纹）；③ **研判与建议**（结论先行 BLUF、执行摘要、关键数字、带 L1–L5 分层与置信度的发现、优先级建议含验证判据与停止条件、局限、引用）。状态指纹变化/缺少研判时**自动触发**（每线 ≥10 分钟、每小时 ≤6 次；`SIMDESK_ADVISOR_AUTO=0` 关）。另有：全局研判（多线 roll-up）、红队复核（第二个子代理审引用/数字/推断）、多轮追问、AI 修订（watchUpdates/taskUpdates 需点「应用」才写回）、**科研感态势图**（adv-charts.js 确定性 SVG：变量区间图、残差/监测量历史（对数纵轴 + 判据线）、GCI 图、可信度矩阵）、**思维导图**（adv-mindmap.js 两侧布局 + 关键数字分支）、**导出**（MD / Word .docx / 打印存 PDF）。数据落 `var/simdesk/advisor/`（tasks / watch / advice / runs / events.jsonl / global.jsonl / state.json / mcp.json）。
+- **AI 参谋（advisor）**：在 DSH 里起 in-process 子代理（`ctx.get('subagents').startActivation`，`delivery:'caller'`；不可用时回退单次 LLM）。三条线：① **任务卡**（goal / 完成判据 / 物理与机理 / 已知问题，任务无关：复现、进度、扫描、设计皆可）；② **关键变量表**（AI 识别，代码按 45 s tick 回填：solver / board / csv / runjson / mcp / manual 六类数据源 + 阈值 + 状态 + 事件 + 状态指纹）；③ **研判与建议**（结论先行 BLUF、执行摘要、关键数字、带 L1–L5 分层与置信度的发现、优先级建议含验证判据与停止条件、局限、引用）。0.5.0 起仅在**有意义变化**（变量状态恶化/恢复、gate.fail 或 stage 变化、新 runTag）或缺少研判时**自动触发**（每线 ≥10 分钟、每小时 ≤6 次；页面「自动研判」开关或 `SIMDESK_ADVISOR_AUTO=0` 关）。另有：全局研判（多线 roll-up）、红队复核（第二个子代理审引用/数字/推断）、多轮追问、AI 修订（watchUpdates/taskUpdates 需点「应用」才写回）、**科研感态势图**（adv-charts.js 确定性 SVG：变量区间图、残差/监测量历史（对数纵轴 + 判据线）、GCI 图、可信度矩阵）、**思维导图**（adv-mindmap.js 两侧布局 + 关键数字分支）、**导出**（MD / Word .docx / 打印存 PDF）。数据落 `var/simdesk/advisor/`（tasks / watch / advice / runs / events.jsonl / global.jsonl / state.json / mcp.json）。
 - **外部 LLM 设置**：页面「AI 设置」→ `POST /llm/config` 写 `var/simdesk/llm.json`（只合并文件层，不落盘 env key）；`GET /llm/status` 不回显 apiKey。
 - **运行记录**：`var/simdesk/runs.jsonl` 追加写（`case/title/status/summary/evidence/source/runKey/step/target`），按 `runKey` 取最后一条去重；`POST /sync` 强制自动登记一次。
 - **环境自检**：`GET /api/simdesk/env` 检查 root / python / fluentPython / Node / 算例登记 / 理论库快照 / 外部 LLM（可选），缺项在页面顶部红条提示。
@@ -235,6 +236,7 @@ tar -xzf dsh-simdesk-0.4.0.tgz     # 解压出 package/ 目录，即插件目录
 | POST | `/advisor/apply` | `{case, adviceId, part}` 应用 AI 的 watchUpdates / taskUpdates 修订 |
 | POST | `/advisor/redteam` | `{case, adviceId}` 红队复核 |
 | POST | `/advisor/ask` | `{case, adviceId, question}` 多轮追问（回答追加到 advice.followups） |
+| POST | `/advisor/auto` | `{enabled:true|false}` 开关自动研判（写 `var/simdesk/advisor/auto.json`；`SIMDESK_ADVISOR_AUTO=0` 环境变量硬关时 `envHardOff=true`） |
 | POST | `/advisor/roadmap` | `{case, theme?}` 由 AI 参谋 state 确定性生成 1600×1000「研究路线图」（调 `<root>/roadmap/roadmap_kit.py` autofill+render，落盘 `var/simdesk/roadmap/<case>.{spec.json,svg,png}`，返回 SVG + 填字报告；缺 kit 时 fail-soft） |
 
 ## launchers.json 格式
