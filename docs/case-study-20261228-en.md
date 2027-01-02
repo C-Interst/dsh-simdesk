@@ -1,40 +1,20 @@
-# I Gave My CFD Reproductions an "AI Advisor". It Didn't Congratulate Me — It Pointed Out the Things I Almost Put in My Conclusions
+# I Let an AI Reviewer Pick Apart Two "Finished" CFD Reproductions. Then I Let Two Other AIs Review the Tool Itself.
 
-> A ready-to-post English case study (for Reddit r/CFD, Hacker News "Show HN" style posts, dev.to, LinkedIn, or the DSH community).
-> Two real reproduction lines are referred to as **Line A** and **Line B**; screenshots come from real runs. Project: SIM-DESK (a DSH plugin), MIT, GitHub https://github.com/C-Interst/dsh-simdesk , npm `dsh-simdesk`.
+Repo: https://github.com/C-Interst/dsh-simdesk (MIT) · npm: `dsh-simdesk` · Release v0.5.1 on GitHub
 
----
+I do a lot of CFD paper reproductions with Fluent and COMSOL. The annoying part isn't getting a solver to run 3000 steps. It's what happens two weeks later, when you're writing up the results and half-remembering why the gate script said `13 checks, 0 FAIL` and the dashboard showed 62.5% completion. Often, when I went back and read my own delivery notes carefully, a few sentences in my report were oversold. A gate I had manually decided to close read a lot like a gate that had passed. A parameter fit looked like a prediction.
 
-## The short version
+SIM-DESK is the DSH (DeepSeek Harness) plugin I wrote to deal with that. Part of it is a workspace dashboard: stage gates, solver progress, a decision ledger, and job queues. The other part is an advisor subagent. It reads the case's `case.json`, `gates.md`, notes, and manuals, pulls live model values over MCP when a COMSOL session is open, and writes a review with citations. It has a read-only mandate: it doesn't edit files or start and stop solvers.
 
-I've been building a DSH plugin called **SIM-DESK**: one side is a dashboard for my simulation reproduction lines (stage gates, solver progress, decisions, jobs); the other side is an **AI advisor** — a DSH subagent that reads my workspace files, consults manuals, pulls live data through MCP, and writes a review with citations.
+Below are two real cases it reviewed after I had already closed them, followed by an embarrassing lesson from its own 0.5.0 release.
 
-I tested it on two CVD reproduction lines that were already closed. The result was surprising: **it did not follow the "0 FAIL gates, 62.5% completion" story. It pointed out, one by one, the issues most likely to sneak into a paper's conclusions.**
+## Case 1: single-filament silicon CVD (AIChE J 2026)
 
----
+Goal: match filament deposition rate at 1100–1500 °C against Fig. 8 of the paper. At handoff, gates and preflight were 0 FAIL.
 
-## It is not a chat box
+The advisor's summary (confidence: high):
 
-A generic chatbot doesn't know which step your case is on, what the residuals are, which gates failed, or which variable is out of range. The advisor works like this:
-
-1. **Task card** — it reads `case.json`, `README`, `gates.md`, `notes/` in your workspace and writes down the goal, acceptance criteria, physical models and assumptions, and known issues.
-2. **Key-variable watch** — it distills 4–8 key variables (step count, residuals, target temperature, gate failures, …), each with a data source, threshold, reference value and a "why it matters". The plugin monitors them **in code** — threshold verdicts, a state fingerprint, change events, auto-triggered reviews. The model is not eyeballing numbers; the code is.
-3. **An L0–L5 checklist** — evidence inventory → setup sanity → iterative convergence → numerical credibility (grid/time-step independence, GCI) → physical plausibility & validation (dimensionless numbers, conservation, theory/experiment/benchmark) → conclusions & actions.
-4. **A strict writing contract** — every finding must state: observation (value + unit + source) / criterion / assessment / confidence / citation. Every recommendation must state: action / expected outcome / acceptance check / stop condition. Citations are `[file:line]` or `[manual, p.N]`; anything it could not read goes into "limitations" — no guessing.
-5. **Red-team review** — a second, independent subagent attacks the advice: checks citations, numbers, inferences and omissions, returning `ok / revise` with item-by-item results.
-6. **Read-only, advice-only** — it never edits files and never starts or stops a solver. Accept or reject is a human click.
-
----
-
-## Case 1 — single-filament silicon CVD reproduction (Line A)
-
-Task: reproduce a single-filament silicon CVD benchmark from an AIChE J 2026 paper and judge how well the filament deposition rate at 1100–1500 °C matches Fig. 8.
-
-**The AI's verdict (confidence: high):**
-
-> Closed and frozen (gates/preflight 0 FAIL); the evidence supports only this: 1100 °C hits the experiment under a no-buoyancy, Incompressible, calibrated formulation (1.939; positive-property variant 1.689, band 1.45–1.95) — and that anchor relies on a mass-flow ratio of 0.2798, an inconsistent formulation. The conservative weakly-compressible (WC) g=0 baseline at 1100 °C is only 0.0505 µm/min (34–45× too low) and does not support reproducing Fig. 8.
-
-Its key numbers:
+> Closed and frozen (gates/preflight 0 FAIL); the evidence supports only this: 1100 °C hits the experiment under a no-buoyancy, Incompressible, calibrated formulation (1.939; positive-property variant 1.689, band 1.45–1.95), and that anchor relies on a mass-flow ratio of 0.2798, an inconsistent formulation. The conservative weakly-compressible (WC) g=0 baseline at 1100 °C is only 0.0505 µm/min (34–45× too low) and does not support reproducing Fig. 8.
 
 | Metric | Value | Reference / criterion | Status |
 |---|---|---|---|
@@ -45,65 +25,78 @@ Its key numbers:
 | Mass-flow ratio (Incompressible) | 0.2798 | 1±0.02 | bad |
 | Gate / preflight failures | 0 | 0 FAIL | ok |
 
-**Six findings (excerpts):**
+Its main criticism was that the one good number, 1.939 µm/min at 1100 °C, comes with strings attached. On the same mesh at g=0, the volumetric flow ratio Q is 0.9966, but the mass flow ratio M is 0.2798. Under that Incompressible formulation, mass isn't conserved. Switch to a mass-conservative weakly-compressible (WC) formulation and the 1100 °C rate drops to 0.0505 µm/min, 34 to 45 times below the paper.
 
-- **F1 · L2 · critical** — The delivered Incompressible formulation does not conserve mass: on the same mesh at g=0 the Q ratio is 0.9966 but the M ratio is only 0.2798 (WC gives 0.9995). The 1100 °C "hit" depends on exactly this inconsistent formulation.
-- **F2 · L4 · critical** — The 1100 °C hit depends on calibration (`A_R2` moved from the paper's 5e9 to 2.4e8, rate law switched to first order). The paper's original parameters give 21.54 µm/min, while the physically consistent WC formulation is 34–45× too low.
-- **F3 · L4 · major** — 1000 °C is ~9× low; 1200–1500 °C rises monotonically to 33.71 with no peak-and-fall (shape is opposite to the paper); above 1300 °C negative HCl / H₂ appear (non-negativity broken).
-- **F4 · L3 · major** — Grid independence not demonstrated quantitatively: only two meshes on the delivered line (1.9–4.0% difference), no GCI / Richardson extrapolation.
-- **F5 · L1 · major** — The delivered mesh still has 2 negative-concentration nodes (min −2.25e-5 mol/m³); an iso candidate would move the 1100 °C result from 1.939 to 1.8448 (−4.95%) and needs a human decision.
-- **F6 · L1 · minor** — Inlet profile (uniform vs fully developed) and estimated σ/ε for SiHCl₃/SiCl₂ are unquantified deviations.
+It also pulled up my parameter changes: `A_R2` had been tuned from 5e9 in the paper to 2.4e8 and the reaction order changed to first order. With the paper's original parameters the rate is 21.54 µm/min. Beyond 1000 °C (about 9× low) and 1200–1500 °C (rising to 33.71 instead of peaking at 1400 °C and dropping, with negative HCl/H₂ above 1300 °C), the curve doesn't track Fig. 8 at all.
 
-**What it recommended (excerpts):**
+Its top recommendation (P0) was to keep the project closed, keep the numbers, and put the same caveat everywhere: no-buoyancy, Incompressible, calibrated, so nobody reading the README later writes "reproduced within experimental error" without conditions.
 
-- **R1 · P0** — Keep the line closed and freeze it; unify the qualified wording: no-buoyancy, Incompressible, calibrated; 1100 °C 1.939/1.689 (1.45–1.95); WC g=0 0.0505; 1200–1500 °C opposite shape. Acceptance: report / README / dashboard / variable table all agree, and no unqualified "reproduced within experimental error" appears.
-- **R2 · P1** — If reopened: first recompute 1100–1500 °C on three meshes in the WC, g=0 formulation, running both `A_R2` = 5e9 and 2.4e8 and checking the M ratio is 1±2%. Acceptance: three meshes monotonic, h3–h2 < 5%, GCI < 5%.
-- **R3 · P1** — Decide on the iso formulation (1.8448, or explicitly accept the 2 negative nodes on h2 and record them as a delivery limitation).
+I then ran a second subagent as a red team against that report. It returned `revise` with 10 checks and 6 comments. Three of them were fair: don't label an unclosed external benchmark a flat "reproduction failure"; distinguish gates closed by decision from gates that failed; don't imply GCI was performed when it wasn't.
 
-**Red-team review** (a second independent subagent) returned **revise**: 10 checks, 6 issues — including "don't call it a reproduction failure; the external benchmark cannot be closed", "distinguish a decision to close a gate from a pass", "don't imply a GCI was done". The AI reviewing itself did not go easy.
+## Case 2: three-zone AP-CVD reactor (COMSOL 6.4 + Fluent)
 
----
+Here the task was a 0–3000 s transient rebuild in COMSOL 6.4, checked against G0–G6 gates, with a Fluent run as a second implementation. Dashboard: 13 checks, 0 FAIL, 62.5% completion.
 
-## Case 2 — three-zone AP-CVD reactor (Line B)
+The advisor (confidence: medium) found that the two solvers do agree on the fluid thermal field (`Tmax` −2.21 K, `wall975` 0.00 K, `gapGas` −3.27 K). Then it listed where things fall apart:
 
-Task: rebuild a three-zone AP-CVD reactor in COMSOL 6.4, reproduce 0–3000 s of thermal/flow/species fields, reconcile gate by gate (G0–G6); Fluent serves as a second implementation for cross-validation.
+- Fluent isn't actually steady. Continuity residual is 0.014102 (around 1e-2 in the ramp), with at most 20 iterations per time step and the last segment stopping after 4 iterations. At t = 3000 s the wafer monitor temperature is still climbing at 0.129 K/s.
+- Species mass doesn't balance. Net inlet-to-outlet difference is 8.50e-8 kg/s, and the S8 wall source is recorded as 1.00e-7 kg/s, yet the S8 concentration field tops out at 5.18e-20 mol. Those numbers cannot coexist.
+- What 62.5% means. The project had decided to close G3, G5 and G6; 62.5% is the score after removing them from the denominator, and the 13 checks are process gates. Also, on a 525k-cell grid retest `cS8` dropped 59.9%, and the two runs weren't even averaged the same way.
 
-**The AI's verdict (confidence: medium):**
+## What broke right after 0.5.0 passed all its tests
 
-> The COMSOL baseline and the Fluent second implementation agree on the fluid thermal field (Tmax −2.21 K, wall975 0.00 K, gapGas −3.27 K), but on the Fluent side the continuity residual and monitors do not meet steady-state criteria, the S8 species field is inconsistent with the wall mass source (≈1e-7 kg/s), the solid thermal environment deviates (holder/boat −40~44 K; mon_wafer_temp still rising at 0.129 K/s at 3000 s), and G5/G6 fail. 62.5% and 13 checks / 0 FAIL are the archived accounting after the project decided to close G3/G5/G6; 0 FAIL is a process gate only and does not support "everything matches" or "physically converged".
+That part was version 0.4. For 0.5.0 I added features aimed at making the advisor less of a black box: automatic checking of `[file:line]` citations against real files, follow-up questions that carry the previous 3 turns of context, quieter auto-triggers (only fire on status changes like `bad`, `warn`, `missing`, gate failures, stage changes, or a new run instead of tiny residual noise), tracking what happens after you click "accept" on a recommendation, and a GCI plot that only draws when at least 3 meshes exist.
 
-**Selected findings:**
+When I finished 0.5.0, 22 Node test suites passed and `advisor-test` passed all 121 assertions. I even ran mutation checks (breaking the new code on purpose to verify tests turned red) and reloaded it in the live desktop app. By my usual standards, it was done.
 
-- **F1 · L2 · major** — Fluent time advancement did not reach the convergence criterion: live continuity residual 0.014102 (≈1e-2 in the ramp stage); at most 20 iterations per step, the last segment was declared converged after 4 iterations; the wafer monitor was still rising at 0.129 K/s at 3000 s.
-- **F2 · L4 · critical** — S8 species field vs wall mass source inconsistent: inlet–outlet net difference 8.50e-8 kg/s, the S8 source recorded as an explanatory term is 1.00e-7 kg/s, yet the S8 field range is only [0, 5.18e-20] mol.
-- **F3 · L3 · major** — G6 grid independence failed (525k-cell retest: cS8 −59.9%, cMoO3 −13.6%), and the two rounds used different averaging definitions, so they cannot be compared in one table.
-- **F4 · L4 · major** — The G5 substrate-temperature target is defined on a 0.1 mm thin plate, not the same object as the holder in the model (and geometrically doesn't fit); b1 top measured 984.1/986.8 K at 1800/3000 s vs targets 740±40 / 970±50 K.
-- **F5 · L1 · major** — The Fluent second implementation has two deliberate deviations (diffusion energy source off, gravity off) and a missing solid thermal path: holder_b1 −43.6 K, boat_b2 −40.6 K.
+Instead of shipping straight away, I handed the code to two fresh subagents with instructions to attack it: one on backend logic and contracts, one on the UI. Then I opened the page in headless Edge and took screenshots to check for myself. They came back with 22 findings, and a lot of them were things unit tests never touch:
 
-**Its recommendations:** add a fixed wording note at the top of the external report and gates.md (62.5% is the archived score after closing G3/G5/G6; 0 FAIL is a process gate only); if the Fluent species line is reopened, run a 60 s diagnostic first and check S8 mass-flux closure to ≤5%; for the thermal line raise ramp-stage iterations per step from 20 to ≥100, with acceptance "final continuity ≤1e-3 and wafer temperature drift <0.01 K/s".
+- The citation checker was easy to fool. `README.md:99999 第3段` (a Chinese note after the line number) fell into a fallback branch and got marked verified. `gates.md.bak:99999` matched `gates.md` as a filename prefix and passed because `gates.md` exists. A nonexistent file with `[manual, p.12]` tacked on was classified as an external manual and skipped.
+- A real XSS hole. The roadmap SVG generator didn't strip double quotes from slot ids, and the frontend inserted the SVG into the DOM with `innerHTML`. A task id containing `" onload=...` could break out of the `id` attribute and run script in the page. Fixed on both sides: Python now whitelists slot id characters and quotes attributes with `quoteattr`, and the frontend strips scripts, `on*` handlers and external image URLs from every SVG before inserting it.
+- A silent trigger bug. If a variable went from `ok` to `missing` during the 10-minute debounce window, the first tick was suppressed by debounce, and on the second tick the baseline updated to `missing` because nothing new happened. When the debounce expired, the trigger thought the state hadn't changed and never fired.
+- Adoption tracking used the wrong timestamp. It recorded the advice's creation fingerprint instead of the fingerprint when you clicked "accept". If data had changed since the review, clicking "accept" immediately told you "data changed since adoption".
+- The UI buried the answer. I measured it in the browser: the review modal was 6636 pixels tall. The recommendations sat below the task card, a known-issues list and a full variable table. The Accept/Reject buttons were near the very bottom, four screens down.
+- Polling wiped out what you were typing. While an answer takes 30–90 seconds, the UI polls every 2.5 seconds and re-renders the modal with `innerHTML`. If you typed your next question while waiting, the finished response wiped your draft and jumped the scrollbar back to the top. And when a follow-up failed, there was no error message anywhere in view, just a small note in the run log at the bottom.
 
----
+All of these went into 0.5.1. To test them for real, I wrote browser tests using Playwright and Microsoft Edge that actually type into the input box while waiting for a simulated API timeout. All 11 browser tests pass now: the draft stays in the box, and the 504 error message appears right above it.
 
-## What I took away
+## What 0.5.1 looks like
 
-- **The most valuable part is not that it writes reports — it is that it picks holes against evidence.** It separates "0 FAIL gates" from "physically valid"; "gates a project decided to close" from "gates that passed"; "hits after calibration" from "predicts". Those are exactly the places where a pretty completion number hides the truth.
-- **Citations are traceable.** Every finding carries `[gates.md:11]`, `[README.md:173]`-style line references; the report exports to Markdown / Word / PDF, so in a group meeting you can jump straight to the line in the source.
-- **It has boundaries.** Without a live COMSOL session it writes "did not read live model data"; it can misremember a line number or a detail, so the final call is always human. It is an advisor, not a judge.
+The first screen of the modal now shows the verdict, the citation check summary, and Accept / Reject / Red-team buttons (the buttons sit 519 px below the top of the modal instead of several thousand). Recommendations come right after that. Task cards, the variable table, limitations and full citation lists are collapsed into expandable sections below.
 
----
+![0.5.1 review modal: verdict and recommendations first, background collapsed](advisor-report-v051.jpg)
 
-## Want to try it?
+Citation badges now tell you what was actually checked:
 
-- GitHub: https://github.com/C-Interst/dsh-simdesk (MIT; Windows; Node ≥ 22; DSH ≥ 0.2.2-rc.5)
-- npm: `dsh-simdesk` (0.4.0)
-- Install: `dsh plugin add dsh-simdesk@0.4.0` (pin the version within the first 24 h of a release), then point `root` in your profile's `cordis.patch.yml` at your simulation workspace.
-- No project at hand? The repo ships `examples/demo-workspace`: `node standalone.mjs 8765 --root examples/demo-workspace` shows the UI.
-- Best fit: people reproducing papers, running parameter sweeps or design validation with Fluent / COMSOL / OpenFOAM who want gates, records and an AI advisor that picks holes against evidence.
+- `✓` file exists and the line number is within its line count.
+- `△` file or section exists (for example `README.md §0` or a JSON key that was looked up), line number not checked.
+- `✗` file not found, line number out of range, or unparseable reference.
+- `外` external manual or knowledge base reference.
+- `源` live runtime source (dashboard values, solver output, MCP calls).
 
-![AI advisor report](advisor-report.jpg)
+One deliberate choice: when the model writes a bare `monitors_all.csv:3001` without its directory, the checker only looks in the workspace root and the case's top-level folder. If it isn't there, it gets marked `file not found` instead of searching subfolders for a file with a matching name. On real data, Line A's latest review got 35/35 `✓`. Line B got 27 `✓`, 1 external manual reference, and 8 `✗` because 8 citations omitted the subfolder path. I'd rather show that 8 honestly than claim 36/36.
 
-![Research roadmap (deterministically rendered from the advisor state)](advisor-roadmap.jpg)
+Older charts, mind map and roadmap views are unchanged and still accessible from the modal:
+
+![Research roadmap](advisor-roadmap.jpg)
 
 ![Mind map](advisor-mindmap.jpg)
 
-![Situation charts](advisor-charts.jpg)
+![Charts](advisor-charts.jpg)
+
+## Limits, stated plainly
+
+- Line-number checking only proves a file exists and a line number isn't past EOF. It says nothing about whether line 225 actually supports the sentence citing it. Semantic checking is still the red-team agent's job, and ultimately yours.
+- Models still misremember numbers. Also, the read-only rule is enforced through the system prompt, not OS-level sandboxing. Subagents inherit your DSH session's tool permissions.
+- A review takes roughly 1–4 minutes and burns tokens. Auto-triggering is on by default, though 0.5.0+ only fires it on meaningful state changes, and there's a global on/off toggle on the page.
+- It's early. Stars are in single digits and almost nobody outside my machine has run it yet.
+
+## Try it
+
+GitHub (MIT, Windows, Node ≥ 22, DSH ≥ 0.2.2-rc.5): https://github.com/C-Interst/dsh-simdesk
+
+- npm package: `dsh-simdesk` (https://www.npmjs.com/package/dsh-simdesk). Note: at the time of writing, `latest` on npm is still 0.4.1; 0.5.0 and 0.5.1 are on the GitHub Release page.
+- To run 0.5.1 today: download `dsh-simdesk-0.5.1.tgz` from the v0.5.1 release (https://github.com/C-Interst/dsh-simdesk/releases/tag/v0.5.1), and install it into your DSH profile via its local path (register it in the profile's `package.json` bundles and point `root` in `cordis.patch.yml` at your simulation workspace). Once 0.5.1 lands on npm, `dsh plugin add dsh-simdesk` will install it directly.
+- No simulation workspace handy? The repo includes `examples/demo-workspace`. Extract the repo and run `node standalone.mjs 8765 --root examples/demo-workspace`, then open `http://127.0.0.1:8765` to poke around the dashboard UI. (Live AI reviews need the DSH model runtime.)
+
+Already listed in `awesome-dsh-plugin` (PR #27650 merged) and indexed by `dsh-market`. MIT licensed. Issues, edge cases and pull requests are welcome, especially from people reproducing CFD or chemical vapor deposition papers.
